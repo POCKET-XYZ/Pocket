@@ -3,13 +3,17 @@ import { ImageResponse } from 'next/og';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { CATEGORY_LABELS, date, usdc } from '@/lib/format';
-import { hirer, publicJob } from '@/lib/job-share';
+import { PREVIEW_IMAGE, hirer, publicJob } from '@/lib/job-share';
 import { siteOrigin } from '@/lib/site-origin';
 
-/** The picture a shared job link shows on X, LinkedIn, WhatsApp and the rest. */
-export const alt = 'Un trabajo publicado en Pocket';
-export const size = { width: 1200, height: 630 };
-export const contentType = 'image/png';
+/**
+ * A job's picture. The address in the page carries a version that changes
+ * with what the picture shows, so the CDN keeps each version for a week.
+ * Pocket's own picture, for a draft or an id that answers nothing, only for
+ * minutes: the API may just have been slow.
+ */
+const CACHE_JOB = 'public, max-age=3600, s-maxage=604800, stale-while-revalidate=86400';
+const CACHE_FALLBACK = 'public, max-age=300, s-maxage=300';
 
 // Brand tokens, the same as app/globals.css.
 const NAVY = '#0f2e52';
@@ -26,7 +30,15 @@ const assets = Promise.all([
   readFile(join(process.cwd(), 'public/brand/logo-white.svg'), 'base64'),
 ]);
 
-export default async function Image({ params }: { params: Promise<{ id: string }> }) {
+/**
+ * The picture a shared job link shows on X, LinkedIn, WhatsApp and the rest.
+ * It goes out whole, with its length: WhatsApp builds the card on the
+ * sender's phone and drops a picture that is slow or streamed in pieces.
+ */
+export async function GET(
+  _request: Request,
+  { params }: { params: Promise<{ id: string }> },
+) {
   const { id } = await params;
   const [[extraBold, bold, medium, logo], job, origin] = await Promise.all([
     assets,
@@ -37,21 +49,30 @@ export default async function Image({ params }: { params: Promise<{ id: string }
   const brand = `data:image/svg+xml;base64,${logo}`;
   const startupLogo = job?.startup?.logoUrl ? await inlineLogo(job.startup.logoUrl) : null;
 
-  return new ImageResponse(
+  const png = await new ImageResponse(
     job ? (
       <JobCard job={job} brand={brand} host={host} startupLogo={startupLogo} />
     ) : (
       <PocketCard brand={brand} host={host} />
     ),
     {
-      ...size,
+      width: PREVIEW_IMAGE.width,
+      height: PREVIEW_IMAGE.height,
       fonts: [
         { name: 'Figtree', data: extraBold, weight: 800, style: 'normal' },
         { name: 'Figtree', data: bold, weight: 700, style: 'normal' },
         { name: 'Inter', data: medium, weight: 500, style: 'normal' },
       ],
     },
-  );
+  ).arrayBuffer();
+
+  return new Response(png, {
+    headers: {
+      'Content-Type': PREVIEW_IMAGE.type,
+      'Content-Length': String(png.byteLength),
+      'Cache-Control': job ? CACHE_JOB : CACHE_FALLBACK,
+    },
+  });
 }
 
 function JobCard({
