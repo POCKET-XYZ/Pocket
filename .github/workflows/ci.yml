@@ -58,7 +58,13 @@ jobs:
       # Pocket's own schema and settings, never user input, and the running
       # API does not load effect.
       # Drop the ignore once Prisma ships a fixed effect.
-      - run: bun audit --audit-level=high --ignore GHSA-vfj7-8cjw-p6xm --ignore GHSA-fc5q-39xc-vjpf --ignore GHSA-7589-6fvf-x4pw
+      # GHSA-37g9-w4hg-h9qr (ws, memory exhaustion through a flood of pings):
+      # ws comes only with the web's wallet kit (WalletConnect, Reown, viem,
+      # Solana), which runs in the browser, where ws is not used: browsers
+      # bring their own WebSocket. The API does not include it. Every copy is
+      # on a fixed version except the one viem 2.56.8 pins exactly (8.21.0).
+      # Drop the ignore once viem ships a fixed ws.
+      - run: bun audit --audit-level=high --ignore GHSA-vfj7-8cjw-p6xm --ignore GHSA-fc5q-39xc-vjpf --ignore GHSA-7589-6fvf-x4pw --ignore GHSA-37g9-w4hg-h9qr
 
   secrets:
     runs-on: ubuntu-latest
