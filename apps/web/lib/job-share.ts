@@ -30,9 +30,33 @@ export function hirer(job: JobListing): string {
 }
 
 /** The category as it reads inside a sentence ("un experto en growth"). */
-export function categoryInSentence(job: JobListing): string {
+export function categoryInSentence(job: Pick<JobListing, 'category'>): string {
   return CATEGORY_LABELS[job.category].toLowerCase();
 }
+
+/** What sharing a job needs, from a job page or from a row of the admin list. */
+export interface ShareTarget {
+  id: string;
+  title: string;
+  category: JobListing['category'];
+  /** The company that posted it, when it has a name. */
+  company: string | null;
+}
+
+export function shareTarget(job: JobListing): ShareTarget {
+  return {
+    id: job.id,
+    title: job.title,
+    category: job.category,
+    company: job.startup?.companyName ?? null,
+  };
+}
+
+/**
+ * Who speaks in the post: the company that posted the job ("buscamos"), or
+ * Pocket sharing it from its own accounts ("Trustless Work busca").
+ */
+export type ShareVoice = 'company' | 'pocket';
 
 /** The line under the title in a link preview. */
 export function previewDescription(job: JobListing): string {
@@ -43,8 +67,13 @@ export function previewDescription(job: JobListing): string {
   return `${opening} ${scope.length > room ? `${scope.slice(0, room - 1).trimEnd()}…` : scope}`;
 }
 
-/** What the startup's own post says before the link. */
-export function shareText(job: JobListing): string {
-  const who = job.startup ? `En ${job.startup.companyName} buscamos` : 'Buscamos';
+/** What the post says before the link. */
+export function shareText(job: ShareTarget, voice: ShareVoice = 'company'): string {
+  const who =
+    voice === 'pocket'
+      ? `${job.company ?? 'Una empresa'} busca`
+      : job.company
+        ? `En ${job.company} buscamos`
+        : 'Buscamos';
   return `${who} un experto en ${categoryInSentence(job)}: ${job.title}. Postúlate en Pocket.`;
 }
