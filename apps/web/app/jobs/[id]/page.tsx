@@ -44,7 +44,12 @@ import { api, errorMessage } from '@/lib/api';
 import { useMyProfile } from '@/lib/use-my-profile';
 import { CATEGORY_LABELS, date, isoInDays, usdc } from '@/lib/format';
 import { UrlInput } from '@/components/url-input';
-import { SharePostedJobDialog, ShareJobButtons } from '@/components/share-job';
+import {
+  PREVIEW_NOTE,
+  SharePostedJobDialog,
+  ShareJobButtons,
+} from '@/components/share-job';
+import { shareTarget } from '@/lib/job-share';
 
 export default function JobPage() {
   const { id } = useParams<{ id: string }>();
@@ -232,11 +237,24 @@ export default function JobPage() {
           ) : (
             <OwnerCard job={data} />
           )
+        ) : user.role === 'manager' && data.status === 'open' ? (
+          // Pocket shares open jobs from its own accounts, to bring in more experts.
+          <Card>
+            <CardHeader>
+              <CardTitle>Compartir este trabajo</CardTitle>
+              <CardDescription>
+                Publícalo desde las redes de Pocket. {PREVIEW_NOTE}
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <ShareJobButtons job={shareTarget(data)} voice="pocket" />
+            </CardContent>
+          </Card>
         ) : null}
       </aside>
       {user?.id === data.startupId && data.status === 'open' ? (
         <SharePostedJobDialog
-          job={data}
+          job={shareTarget(data)}
           open={justPosted}
           onClose={() => router.replace(`/jobs/${data.id}`, { scroll: false })}
         />
@@ -609,7 +627,7 @@ function OwnerCard({ job }: { job: JobListing }) {
         {job.status === 'open' ? (
           <div className="space-y-2 border-t border-border pt-3">
             <p className="text-sm font-medium text-navy">Compartir</p>
-            <ShareJobButtons job={job} />
+            <ShareJobButtons job={shareTarget(job)} />
           </div>
         ) : null}
         {job.status === 'open' ? (

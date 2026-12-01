@@ -1,8 +1,7 @@
 'use client';
 
-import type { JobListing } from '@pocket/shared';
 import { Link2, Share2 } from 'lucide-react';
-import { useSyncExternalStore } from 'react';
+import { useState, useSyncExternalStore } from 'react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import {
@@ -12,9 +11,9 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { shareText } from '@/lib/job-share';
+import { type ShareTarget, type ShareVoice, shareText } from '@/lib/job-share';
 
-function jobUrl(job: JobListing): string {
+function jobUrl(job: ShareTarget): string {
   return `${window.location.origin}/jobs/${job.id}`;
 }
 
@@ -34,8 +33,15 @@ function useNativeShare(): boolean {
 }
 
 /** Buttons to post a job on X and LinkedIn, copy its link or share it from the phone. */
-export function ShareJobButtons({ job }: { job: JobListing }) {
+export function ShareJobButtons({
+  job,
+  voice = 'company',
+}: {
+  job: ShareTarget;
+  voice?: ShareVoice;
+}) {
   const native = useNativeShare();
+  const text = shareText(job, voice);
 
   async function copy() {
     try {
@@ -48,7 +54,7 @@ export function ShareJobButtons({ job }: { job: JobListing }) {
 
   async function shareFromPhone() {
     try {
-      await navigator.share({ title: job.title, text: shareText(job), url: jobUrl(job) });
+      await navigator.share({ title: job.title, text, url: jobUrl(job) });
     } catch {
       // Closing the share sheet is not an error worth telling.
     }
@@ -60,7 +66,7 @@ export function ShareJobButtons({ job }: { job: JobListing }) {
         variant="outline"
         onClick={() =>
           openWindow(
-            `https://x.com/intent/post?text=${encodeURIComponent(shareText(job))}&url=${encodeURIComponent(jobUrl(job))}`,
+            `https://x.com/intent/post?text=${encodeURIComponent(text)}&url=${encodeURIComponent(jobUrl(job))}`,
           )
         }
       >
@@ -92,13 +98,49 @@ export function ShareJobButtons({ job }: { job: JobListing }) {
   );
 }
 
+/** What the link shows, said once wherever the share buttons are offered. */
+export const PREVIEW_NOTE =
+  'El enlace se ve con el título, la empresa, el presupuesto y la fecha de entrega.';
+
+/**
+ * A button in the admin list that opens the share buttons for one job, posted
+ * in Pocket's own voice.
+ */
+export function ShareJobDialogButton({ job }: { job: ShareTarget }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <Button
+        variant="outline"
+        size="sm"
+        onClick={() => setOpen(true)}
+        aria-label={`Compartir ${job.title}`}
+      >
+        <Share2 aria-hidden />
+        <span className="hidden sm:inline">Compartir</span>
+      </Button>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Compartir este trabajo</DialogTitle>
+            <DialogDescription className="break-words">
+              {job.title}. {PREVIEW_NOTE}
+            </DialogDescription>
+          </DialogHeader>
+          <ShareJobButtons job={job} voice="pocket" />
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
+
 /** Shown once, right after a job is posted, so the link goes out while it is fresh. */
 export function SharePostedJobDialog({
   job,
   open,
   onClose,
 }: {
-  job: JobListing;
+  job: ShareTarget;
   open: boolean;
   onClose: () => void;
 }) {

@@ -13,6 +13,7 @@ import {
 } from '@/components/manager/admin-ui';
 import { EmptyState, ErrorAlert, Loading, PageHeader } from '@/components/page';
 import { RequireAuth } from '@/components/require-auth';
+import { ShareJobDialogButton } from '@/components/share-job';
 import { StatusBadge } from '@/components/status-badge';
 import {
   Table,
@@ -101,6 +102,9 @@ function Jobs() {
                   <TableHead className="hidden md:table-cell">Postulaciones</TableHead>
                   <TableHead className="hidden md:table-cell">Contrato</TableHead>
                   <TableHead className="hidden lg:table-cell">Publicado</TableHead>
+                  <TableHead>
+                    <span className="sr-only">Compartir</span>
+                  </TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -149,6 +153,19 @@ function Jobs() {
                     </TableCell>
                     <TableCell className="hidden lg:table-cell">
                       {shortDay(row.createdAt)}
+                    </TableCell>
+                    <TableCell className="text-right">
+                      {/* Only an open job takes applications, so only it is worth sharing. */}
+                      {row.status === 'open' ? (
+                        <ShareJobDialogButton
+                          job={{
+                            id: row.id,
+                            title: row.title,
+                            category: row.category,
+                            company: row.startup.name,
+                          }}
+                        />
+                      ) : null}
                     </TableCell>
                   </TableRow>
                 ))}
