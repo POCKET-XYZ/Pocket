@@ -1,5 +1,10 @@
 import type { Metadata } from 'next';
-import { previewDescription, publicJob } from '@/lib/job-share';
+import {
+  PREVIEW_IMAGE,
+  previewDescription,
+  previewImagePath,
+  publicJob,
+} from '@/lib/job-share';
 import { siteOrigin } from '@/lib/site-origin';
 
 /** The line of the card a draft or a broken link gets, the same as its picture. */
@@ -7,8 +12,9 @@ const GENERIC = 'Expertos en growth, ventas y marketing para tu empresa, con cad
 
 /**
  * What X, LinkedIn, WhatsApp and the rest show when a job link is shared.
- * The picture is ./opengraph-image.tsx. A draft or an unknown id gets
- * Pocket's own preview, so nothing private leaks into a link card.
+ * The picture is ./preview.png/route.tsx, at an address versioned by what it
+ * shows. A draft or an unknown id gets Pocket's own preview, so nothing
+ * private leaks into a link card.
  */
 export async function generateMetadata({
   params,
@@ -18,13 +24,20 @@ export async function generateMetadata({
   const { id } = await params;
   const [job, origin] = await Promise.all([publicJob(id), siteOrigin()]);
   const base = { metadataBase: new URL(origin) };
+  const images = [{ url: previewImagePath(id, job), ...PREVIEW_IMAGE }];
   if (!job) {
     return {
       ...base,
       title: 'Trabajo',
       description: GENERIC,
-      openGraph: { type: 'website', siteName: 'Pocket', locale: 'es_BO', description: GENERIC },
-      twitter: { card: 'summary_large_image', description: GENERIC },
+      openGraph: {
+        type: 'website',
+        siteName: 'Pocket',
+        locale: 'es_BO',
+        description: GENERIC,
+        images,
+      },
+      twitter: { card: 'summary_large_image', description: GENERIC, images },
       robots: { index: false, follow: false },
     };
   }
@@ -42,8 +55,9 @@ export async function generateMetadata({
       url: `/jobs/${job.id}`,
       title,
       description,
+      images,
     },
-    twitter: { card: 'summary_large_image', title, description },
+    twitter: { card: 'summary_large_image', title, description, images },
   };
 }
 

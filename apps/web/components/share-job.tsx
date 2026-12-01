@@ -1,7 +1,9 @@
 'use client';
 
+import type { JobListing } from '@pocket/shared';
+import { useQuery } from '@tanstack/react-query';
 import { Link2, Share2 } from 'lucide-react';
-import { useState, useSyncExternalStore } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import {
@@ -11,7 +13,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { type ShareTarget, type ShareVoice, shareText } from '@/lib/job-share';
+import { api } from '@/lib/api';
+import {
+  type ShareTarget,
+  type ShareVoice,
+  previewImagePath,
+  shareText,
+} from '@/lib/job-share';
 
 function jobUrl(job: ShareTarget): string {
   return `${window.location.origin}/jobs/${job.id}`;
@@ -42,6 +50,12 @@ export function ShareJobButtons({
 }) {
   const native = useNativeShare();
   const text = shareText(job, voice);
+
+  // Have the link's picture drawn and cached before anyone pastes the link:
+  // WhatsApp sends the card without a picture that is slow to arrive.
+  useEffect(() => {
+    if (job.previewImage) fetch(job.previewImage).catch(() => {});
+  }, [job.previewImage]);
 
   async function copy() {
     try {
@@ -108,6 +122,15 @@ export const PREVIEW_NOTE =
  */
 export function ShareJobDialogButton({ job }: { job: ShareTarget }) {
   const [open, setOpen] = useState(false);
+  // The list row lacks what the picture's address is made of: read the job.
+  const full = useQuery({
+    queryKey: ['jobs', job.id],
+    queryFn: () => api<JobListing>(`/jobs/${job.id}`),
+    enabled: open,
+  });
+  const target = full.data
+    ? { ...job, previewImage: previewImagePath(job.id, full.data) }
+    : job;
   return (
     <>
       <Button
@@ -127,7 +150,7 @@ export function ShareJobDialogButton({ job }: { job: ShareTarget }) {
               {job.title}. {PREVIEW_NOTE}
             </DialogDescription>
           </DialogHeader>
-          <ShareJobButtons job={job} voice="pocket" />
+          <ShareJobButtons job={target} voice="pocket" />
         </DialogContent>
       </Dialog>
     </>
