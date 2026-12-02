@@ -45,6 +45,7 @@ import { useMyProfile } from '@/lib/use-my-profile';
 import { CATEGORY_LABELS, date, day, isoInDays, usdc } from '@/lib/format';
 import { ChangeDatesButton, datesMovedSince, hasPastDates } from '@/components/job-dates';
 import { UrlInput } from '@/components/url-input';
+import { useEnsureUsdc } from '@/components/usdc-status';
 import {
   PREVIEW_NOTE,
   SharePostedJobDialog,
@@ -283,10 +284,16 @@ function ApplyCard({ job, user }: { job: JobListing; user: User }) {
   });
   const existing = mine.data?.find((application) => application.jobId === job.id);
   const profile = useMyProfile();
+  const ensureUsdc = useEnsureUsdc();
 
   const apply = useMutation({
-    mutationFn: (body: Record<string, unknown>) =>
-      api(`/jobs/${job.id}/applications`, { method: 'POST', body }),
+    mutationFn: async (body: Record<string, unknown>) => {
+      // A hire creates the escrow that pays this wallet, and that needs it to
+      // take USDC: a Pollar wallet gets it here, in the same click. Applying
+      // never waits on it: opening the contract tries again.
+      await ensureUsdc().catch(() => undefined);
+      return api(`/jobs/${job.id}/applications`, { method: 'POST', body });
+    },
     onSuccess: async () => {
       toast.success('Postulación enviada');
       await queryClient.invalidateQueries({ queryKey: ['applications', 'mine'] });

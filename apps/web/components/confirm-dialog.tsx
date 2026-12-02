@@ -16,6 +16,8 @@ export interface ConfirmOptions {
   title: string;
   description?: string;
   confirmText?: string;
+  // The button that closes it, when "Cancelar" would read like the action itself.
+  cancelText?: string;
   // Withdraw, decline, delete, remove, close: the confirm button turns red.
   destructive?: boolean;
   // Money moves and it cannot be undone (approving a payment, resolving a
@@ -78,7 +80,7 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
           <DialogFooter>
             <DialogClose asChild>
               <Button ref={cancelButton} variant="outline">
-                Cancelar
+                {options?.cancelText ?? 'Cancelar'}
               </Button>
             </DialogClose>
             <Button

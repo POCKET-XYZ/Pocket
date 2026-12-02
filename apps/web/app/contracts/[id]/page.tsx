@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ExternalLinkIcon } from 'lucide-react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
+import { useEffect, useRef } from 'react';
 import { toast } from 'sonner';
 import { IDENTITY_FOR_CONTRACT } from '@/components/activation';
 import {
@@ -36,7 +37,7 @@ import {
 import { ReportTemplateButton } from '@/components/report-template';
 import { RequireAuth } from '@/components/require-auth';
 import { StatusBadge } from '@/components/status-badge';
-import { UsdcStatus, useEnsureUsdc } from '@/components/usdc-status';
+import { UsdcStatus, useEnsureUsdc, useUsdcStatus } from '@/components/usdc-status';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { useConfirm } from '@/components/confirm-dialog';
@@ -95,7 +96,9 @@ function Contract({ user }: { user: User }) {
   const contactPending =
     data.status === 'awaiting_specialist'
       ? 'Se comparte cuando se aceptan los términos'
-      : 'No indicado';
+      : data.status === 'awaiting_funding'
+        ? 'Se comparte cuando se deposita el pago'
+        : 'No indicado';
 
   const side =
     user.id === data.startupId
@@ -158,7 +161,7 @@ function Contract({ user }: { user: User }) {
                 </a>
               ) : null}
             </Detail>
-            {/* Contacts are shared once the specialist accepts the terms. */}
+            {/* Contacts are shared once the hire is final: the deposit is in. */}
             <Detail label={`Contacto de ${startupName}`}>
               {data.contacts.startup ? (
                 <EmailText email={data.contacts.startup} />
@@ -222,6 +225,8 @@ function Contract({ user }: { user: User }) {
           startupName={startupName}
           specialistName={specialistName}
         />
+
+        <FinePrint />
       </div>
 
       {/* The chat stays in view beside the contract; on a phone, behind a button. */}
@@ -251,7 +256,20 @@ function headerStatus(contract: ContractDetail, now: number): string {
   if (contract.status === 'awaiting_funding' && sending('fund')) {
     return 'confirming_deposit';
   }
+  if (escrowBeingCreated(contract, now)) return 'preparing';
   return contract.status;
+}
+
+/**
+ * A hire whose escrow Pocket is still creating. The step stays held after the
+ * escrow is written, so only a hire without one is waiting for it.
+ */
+function escrowBeingCreated(contract: ContractDetail, now: number): boolean {
+  return (
+    contract.status === 'awaiting_funding' &&
+    !contract.escrowId &&
+    sentStep(contract, 'deploy', null, now) === 'sending'
+  );
 }
 
 /** What the specialist asked for, when the startup offered another price. */
@@ -268,7 +286,8 @@ function protectionText(contract: ContractDetail, now: number): string {
         ? 'Se está creando'
         : 'Se crea cuando el experto acepta';
     case 'awaiting_funding':
-      return 'Creado, esperando el depósito';
+      if (contract.escrowId) return 'Creado, esperando el depósito';
+      return escrowBeingCreated(contract, now) ? 'Se está creando' : 'Se crea antes del depósito';
     case 'active':
       return 'Activo: el pago está depositado';
     case 'completed':
@@ -297,6 +316,13 @@ function NextStep({
   const ensureUsdc = useEnsureUsdc();
   const now = useNow(30_000);
   const amounts = contract.milestones.map((milestone) => milestone.amount);
+  usePrepareEscrow(
+    contract,
+    isSpecialist &&
+      contract.status === 'awaiting_funding' &&
+      !contract.escrowId &&
+      !escrowBeingCreated(contract, now),
+  );
 
   const accept = useContractAction(
     contract.id,
@@ -320,23 +346,30 @@ function NextStep({
   const decline = useContractAction(
     contract.id,
     () => api(`/contracts/${contract.id}/decline`, { method: 'POST' }),
-    'Rechazaste los términos',
+    'Rechazaste el contrato. La empresa puede elegir a otra persona.',
   );
   const fund = useContractAction(
     contract.id,
     async () => {
       await ensureUsdc();
-      return prepareSignSubmit(
-        signer.sign,
-        { kind: 'fund', escrowId: contract.escrowId, amount: contract.amount },
-        `/contracts/${contract.id}/fund/prepare`,
-        `/contracts/${contract.id}/fund/submit`,
-        {},
-        funding.onStage,
-      ).finally(funding.done);
+      funding.onStage('preparing');
+      try {
+        const escrowId = contract.escrowId ?? (await escrowFor(contract.id));
+        return await prepareSignSubmit(
+          signer.sign,
+          { kind: 'fund', escrowId, amount: contract.amount },
+          `/contracts/${contract.id}/fund/prepare`,
+          `/contracts/${contract.id}/fund/submit`,
+          {},
+          funding.onStage,
+        );
+      } finally {
+        funding.done();
+      }
     },
     'Pago depositado. El experto ya puede empezar.',
   );
+  const cancelHire = useWithdraw(contract, 'Contratación cancelada. El trabajo está abierto de nuevo.');
   const sync = useContractAction(
     contract.id,
     () => api(`/contracts/${contract.id}/fund/sync`, { method: 'POST' }),
@@ -394,9 +427,12 @@ function NextStep({
             totalLabel="Monto del contrato"
             netLabel="Recibes en total"
           />
-          {/* Accepting takes the identity check: the one step a specialist's details skip. */}
+          {/* Accepting terms sent before hires were made at once takes the identity check. */}
           {!deploying && !identityChecked ? (
-            <p className="text-sm text-muted-foreground">{IDENTITY_FOR_CONTRACT}</p>
+            <p className="text-sm text-muted-foreground">
+              Para aceptar, Pocket verifica tu identidad con tu documento y una selfie. Toma
+              unos minutos y se hace una sola vez.
+            </p>
           ) : null}
           {deploying ? (
             <p className="text-sm text-muted-foreground">
@@ -453,14 +489,80 @@ function NextStep({
   }
 
   if (contract.status === 'awaiting_funding') {
+    if (isSpecialist) {
+      const asked = askedPrice(contract);
+      // A deposit on its way can no longer be turned down.
+      const depositing = sentStep(contract, 'fund', null, now) === 'sending';
+      return (
+        <Card className="border-celeste">
+          <CardHeader>
+            <CardTitle>
+              {depositing
+                ? 'La empresa está depositando el pago'
+                : 'Te contrataron: espera el depósito de la empresa'}
+            </CardTitle>
+            <CardDescription>
+              No tienes que aceptar nada. No empieces el trabajo antes de que el pago esté
+              depositado: esta página te avisa cuando pase.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            {asked ? (
+              <p className="rounded-lg bg-celeste-light/40 px-3 py-2 text-sm">
+                Pediste <strong>{usdc(asked)}</strong> y la empresa te contrató por{' '}
+                <strong>{usdc(contract.amount)}</strong>.
+              </p>
+            ) : null}
+            <FeeBreakdown
+              amounts={amounts}
+              totalLabel="Monto del contrato"
+              netLabel="Recibes en total"
+            />
+            {user.verificationStatus !== 'approved' ? (
+              <p className="text-sm text-muted-foreground">{IDENTITY_FOR_CONTRACT}</p>
+            ) : null}
+            <div className="flex flex-wrap gap-2">
+              {user.verificationStatus !== 'approved' ? (
+                <Button asChild>
+                  <Link
+                    href={`/verification?next=${encodeURIComponent(`/contracts/${contract.id}`)}`}
+                  >
+                    Verificar mi identidad
+                  </Link>
+                </Button>
+              ) : null}
+              {depositing ? null : (
+                <Button
+                  variant="outline"
+                  disabled={decline.isPending}
+                  onClick={async () => {
+                    const confirmed = await confirm({
+                      title: '¿Rechazar este contrato?',
+                      description:
+                        'Tu postulación a este trabajo se cierra y la empresa podrá elegir a otra persona. Solo puedes rechazarlo antes de que la empresa deposite el pago.',
+                      confirmText: 'Rechazar contrato',
+                      destructive: true,
+                    });
+                    if (confirmed) decline.mutate();
+                  }}
+                >
+                  {decline.isPending ? 'Rechazando...' : 'Rechazar contrato'}
+                </Button>
+              )}
+            </div>
+          </CardContent>
+        </Card>
+      );
+    }
     if (!isStartup) {
       return (
         <Waiting
           title="Esperando que la empresa deposite el pago"
-          text="No empieces el trabajo antes de que el pago esté depositado: esta página te avisa cuando pase."
+          text="El contrato empieza cuando el pago está depositado."
         />
       );
     }
+    const preparingEscrow = escrowBeingCreated(contract, now) && !fund.isPending;
     return (
       <Card className="border-warning">
         <CardHeader>
@@ -489,16 +591,42 @@ function NextStep({
               La red está confirmando tu depósito. No deposites de nuevo: esta página se
               actualiza sola.
             </p>
+          ) : preparingEscrow ? (
+            <p className="text-sm text-muted-foreground">
+              Pocket está creando el pago protegido. Toma unos segundos y esta página se
+              actualiza sola.
+            </p>
           ) : null}
           <div className="flex flex-wrap gap-2">
             {fundingPending || fund.isPending ? null : (
               <EditOfferDialog contract={contract} />
             )}
             {fundingPending ? null : (
-              <Button disabled={fund.isPending} onClick={() => fund.mutate()}>
+              <Button
+                disabled={fund.isPending || preparingEscrow}
+                onClick={() => fund.mutate()}
+              >
                 {funding.stage
                   ? stageLabel(funding.stage, 'Depositando...')
                   : `Depositar ${usdc(contract.amount)}`}
+              </Button>
+            )}
+            {fundingPending || fund.isPending ? null : (
+              <Button
+                variant="outline"
+                disabled={cancelHire.isPending}
+                onClick={async () => {
+                  const confirmed = await confirm({
+                    title: '¿Cancelar esta contratación?',
+                    description: `El trabajo se vuelve a abrir y la postulación de ${specialistName} queda en espera otra vez. Puedes elegir a esta u otra persona.`,
+                    confirmText: 'Cancelar contratación',
+                    cancelText: 'Volver',
+                    destructive: true,
+                  });
+                  if (confirmed) cancelHire.mutate();
+                }}
+              >
+                {cancelHire.isPending ? 'Cancelando...' : 'Cancelar contratación'}
               </Button>
             )}
             {/* Always there: after a reload the error is gone, the deposit is not. */}
@@ -521,7 +649,13 @@ function NextStep({
   }
 
   if (contract.status === 'active') {
-    const next = activeStep(contract, isStartup, isSpecialist, specialistName, now);
+    const next =
+      isSpecialist && user.verificationStatus !== 'approved'
+        ? {
+            title: 'Tu siguiente paso: verifica tu identidad',
+            text: IDENTITY_FOR_CONTRACT,
+          }
+        : activeStep(contract, isStartup, isSpecialist, specialistName, now);
     return next ? <Waiting title={next.title} text={next.text} href={next.href} /> : null;
   }
 
@@ -541,7 +675,7 @@ function NextStep({
       <Alert>
         <AlertTitle>Contrato cancelado</AlertTitle>
         <AlertDescription>
-          <p>El experto rechazó los términos, así que el trabajo se volvió a abrir.</p>
+          <p>El experto rechazó el contrato, así que el trabajo se volvió a abrir.</p>
           {isStartup ? (
             <Button asChild size="sm" className="mt-3">
               <Link href={`/jobs/${contract.jobId}/applicants`}>
@@ -637,19 +771,69 @@ function activeStep(
 }
 
 /**
- * The startup waits for the specialist, and can take the terms back to fix
- * them or to choose someone else while they are not accepted.
+ * A hire whose escrow waits for the specialist's wallet: opening the contract
+ * enables USDC on a Pollar wallet and creates the escrow, with nothing to
+ * press. A wallet the user holds gets it once they enable USDC with the notice
+ * at the top of the page: this tries again when its status changes.
  */
-function WithdrawOffer({ contract, now }: { contract: ContractDetail; now: number }) {
-  const router = useRouter();
-  const confirm = useConfirm();
+function usePrepareEscrow(contract: ContractDetail, enabled: boolean) {
+  const ensureUsdc = useEnsureUsdc();
+  const signer = useSigner();
   const queryClient = useQueryClient();
-  const withdraw = useMutation({
+  const wallet = useUsdcStatus(enabled).data?.usdc;
+  const tried = useRef<string | null>(null);
+  useEffect(() => {
+    if (!enabled || !signer.ready || !wallet) return;
+    const attempt = `${contract.id}:${wallet}`;
+    if (tried.current === attempt) return;
+    tried.current = attempt;
+    void (async () => {
+      try {
+        await ensureUsdc();
+        await api(`/contracts/${contract.id}/escrow`, { method: 'POST' });
+      } catch {
+        // Nothing to show here: the USDC notice says what the wallet is missing.
+      } finally {
+        await queryClient.invalidateQueries({ queryKey: ['contracts', contract.id] });
+      }
+    })();
+  }, [enabled, signer.ready, wallet, contract.id, ensureUsdc, queryClient]);
+}
+
+/**
+ * The escrow the deposit goes to, created first when the network failed at
+ * the hire. Asked before signing, so the page checks the transaction against
+ * it. An error here sent nothing: it is not a deposit being confirmed.
+ */
+async function escrowFor(contractId: string): Promise<string> {
+  let escrowId: string | null;
+  try {
+    ({ escrowId } = await api<{ escrowId: string | null }>(
+      `/contracts/${contractId}/escrow`,
+      { method: 'POST' },
+    ));
+  } catch (error) {
+    throw new Error(errorMessage(error));
+  }
+  if (!escrowId) {
+    throw new Error('Pocket está creando el pago protegido. Intenta de nuevo en unos segundos');
+  }
+  return escrowId;
+}
+
+/**
+ * The startup takes back a hire with no deposit yet: the contract goes away,
+ * the application waits again and the job reopens.
+ */
+function useWithdraw(contract: ContractDetail, success: string) {
+  const router = useRouter();
+  const queryClient = useQueryClient();
+  return useMutation({
     mutationFn: () =>
       api<{ jobId: string }>(`/contracts/${contract.id}/withdraw`, { method: 'POST' }),
     onSuccess: async ({ jobId }) => {
-      toast.success('Oferta retirada. El trabajo está abierto de nuevo.');
-      // The offer no longer exists: leave its page before anything reloads it.
+      toast.success(success);
+      // The contract no longer exists: leave its page before anything reloads it.
       router.replace(`/jobs/${jobId}/applicants`);
       queryClient.removeQueries({ queryKey: ['contracts', contract.id] });
       await Promise.all([
@@ -663,6 +847,38 @@ function WithdrawOffer({ contract, now }: { contract: ContractDetail; now: numbe
       await queryClient.invalidateQueries({ queryKey: ['contracts', contract.id] });
     },
   });
+}
+
+/**
+ * How a contract works, in small print at the bottom: nothing to accept, it
+ * is there to read.
+ */
+function FinePrint() {
+  return (
+    <p className="border-t border-border pt-4 text-xs leading-relaxed text-muted-foreground">
+      Cómo funciona este contrato: la empresa elige al experto y deposita el pago completo
+      en un pago protegido. Nadie puede mover ese dinero por su cuenta: cada hito se le paga
+      al experto cuando la empresa aprueba su entrega, menos las comisiones del desglose.
+      Antes del depósito, el experto puede rechazar el contrato y la empresa puede
+      cancelarlo. Después, si no se ponen de acuerdo sobre una entrega, cualquiera de los
+      dos puede abrir una disputa y un manager de Pocket decide cómo se reparte ese pago.
+      Aplican los{' '}
+      <Link href="/terms" className="underline">
+        Términos de Servicio
+      </Link>{' '}
+      de Pocket.
+    </p>
+  );
+}
+
+/**
+ * The startup waits for the specialist, and can take the terms back to fix
+ * them or to choose someone else while they are not accepted. Only terms sent
+ * before hires were made at once.
+ */
+function WithdrawOffer({ contract, now }: { contract: ContractDetail; now: number }) {
+  const confirm = useConfirm();
+  const withdraw = useWithdraw(contract, 'Oferta retirada. El trabajo está abierto de nuevo.');
 
   // Once the specialist accepted, Pocket is creating the contract: nothing to take back.
   if (sentStep(contract, 'deploy', null, now) === 'sending') {

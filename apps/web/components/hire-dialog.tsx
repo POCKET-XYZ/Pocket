@@ -120,11 +120,12 @@ interface TermsBody {
 }
 
 /**
- * The startup hires an applicant. The milestones come from the job, so the
- * terms are the ones both sides already read; they can still be adjusted if
- * the two of them negotiated something else. The price starts as the one the
- * applicant asked for; the startup can offer its own instead, and the
- * applicant accepts or declines it like any terms.
+ * The startup hires an applicant, at once: there is nothing for the applicant
+ * to accept, and the next step is the deposit. The milestones come from the
+ * job, so the terms are the ones both sides already read; they can still be
+ * adjusted if the two of them negotiated something else. The price starts as
+ * the one the applicant asked for; the startup can pay another, which the
+ * applicant sees on the contract and can turn down before the deposit.
  */
 export function HireDialog({
   applicant,
@@ -143,9 +144,9 @@ export function HireDialog({
     <TermsDialog
       trigger={<Button>Contratar</Button>}
       title={`Contratar a ${applicant.specialist?.displayName ?? 'este experto'}`}
-      description={`Elige el precio y divídelo en hitos. Cada hito se paga cuando apruebas su entrega.${
+      description={`Elige el precio y divídelo en hitos. Cada hito se paga cuando apruebas su entrega. ${name} no tiene que aceptar nada: después de contratar depositas el pago y empieza.${
         kyc && !applicant.identityVerified
-          ? ' Antes de aceptar, el experto verifica su identidad con Pocket.'
+          ? ' Antes de su primera entrega, el experto verifica su identidad con Pocket.'
           : ''
       }`}
       name={name}
@@ -161,9 +162,9 @@ export function HireDialog({
             : [],
       })}
       submitLabel={(counteroffer) =>
-        counteroffer ? 'Enviar contraoferta' : 'Enviar condiciones'
+        counteroffer ? 'Contratar a este precio' : 'Contratar'
       }
-      pendingLabel="Enviando..."
+      pendingLabel="Contratando..."
       send={async ({ price, milestones }, counteroffer) => {
         const contract = await api<{ id: string }>('/contracts', {
           method: 'POST',
@@ -174,17 +175,14 @@ export function HireDialog({
             milestones,
           },
         });
-        toast.success(
-          counteroffer
-            ? 'Contraoferta enviada. El experto tiene que aceptarla.'
-            : 'Condiciones enviadas. El experto tiene que aceptarlas.',
-        );
+        toast.success(`Contrataste a ${name}. Ahora deposita el pago para que empiece.`);
         // The job is no longer open and the application is taken.
         await Promise.all([
           queryClient.invalidateQueries({ queryKey: ['jobs'] }),
           queryClient.invalidateQueries({ queryKey: ['contracts', 'mine'] }),
           queryClient.invalidateQueries({ queryKey: ['applications'] }),
         ]);
+        // The deposit is on the contract's page.
         router.push(`/contracts/${contract.id}`);
       }}
     />
@@ -192,27 +190,28 @@ export function HireDialog({
 }
 
 /**
- * The startup changes terms the specialist has not accepted yet: the price,
- * the milestones or their dates. Nothing is on chain before acceptance, so
- * this replaces the offer in Pocket only, and the specialist is told.
+ * The startup changes a hire before the deposit: the price, the milestones or
+ * their dates. The specialist accepts nothing again: they see what changed
+ * when they open the contract, and a change of money also gets them an email.
+ * Terms from before hires were made at once still wait for the specialist.
  */
 export function EditOfferDialog({ contract }: { contract: ContractDetail }) {
   const queryClient = useQueryClient();
   const name = contract.specialist.specialistProfile?.displayName ?? 'el experto';
-  // Accepted already: the escrow exists, empty until the deposit.
-  const accepted = contract.status === 'awaiting_funding';
+  // A hire: its escrow, if created, stays empty until the deposit.
+  const hired = contract.status === 'awaiting_funding';
 
   return (
     <TermsDialog
       trigger={
         <Button size="sm" variant="outline">
-          Editar oferta
+          {hired ? 'Editar contrato' : 'Editar oferta'}
         </Button>
       }
-      title="Editar oferta"
+      title={hired ? 'Editar contrato' : 'Editar oferta'}
       description={
-        accepted
-          ? `${name} ya aceptó. Si cambias el precio, un monto o el nombre de un hito, la oferta vuelve a ${name} para que la acepte de nuevo. Si solo cambias fechas, qué se entrega o qué debe cumplir, todo sigue igual y ${name} lo ve al abrir el contrato.`
+        hired
+          ? `Mientras no deposites, puedes cambiar el precio, los hitos o sus fechas. ${name} no tiene que aceptar nada de nuevo: ve qué cambió al abrir el contrato, y si cambias el precio o un monto también le avisamos por correo.`
           : `Cambia el precio, los hitos o sus fechas. Le avisamos a ${name}, que revisa los nuevos términos antes de aceptar.`
       }
       name={name}
@@ -235,16 +234,14 @@ export function EditOfferDialog({ contract }: { contract: ContractDetail }) {
       submitLabel={() => 'Guardar cambios'}
       pendingLabel="Guardando..."
       send={async ({ price, milestones }) => {
-        const saved = await api<{ status: string }>(`/contracts/${contract.id}/terms`, {
+        await api(`/contracts/${contract.id}/terms`, {
           method: 'PUT',
           body: { price, milestones },
         });
         toast.success(
-          !accepted
-            ? `Oferta actualizada. Le avisamos a ${name}.`
-            : saved.status === 'awaiting_specialist'
-              ? `La oferta volvió a ${name} para que la acepte de nuevo. Le avisamos por correo.`
-              : `Cambios guardados. ${name} los ve al abrir el contrato.`,
+          hired
+            ? `Cambios guardados. ${name} los ve al abrir el contrato.`
+            : `Oferta actualizada. Le avisamos a ${name}.`,
         );
         await Promise.all([
           queryClient.invalidateQueries({ queryKey: ['contracts', contract.id] }),
@@ -397,8 +394,8 @@ function TermsDialog({
               {name} pidió {usdc(askedPrice)}
               {budget !== null ? ` y tu presupuesto era de ${usdc(budget)}` : ''}.{' '}
               {counteroffer
-                ? `Le llega como contraoferta: ${name} la acepta o la rechaza.`
-                : 'Puedes ofrecerle otro precio: le llega como contraoferta.'}
+                ? `${name} ve este precio en el contrato y puede rechazarlo antes de que deposites.`
+                : 'Puedes poner otro precio.'}
             </p>
             <div className="flex flex-wrap gap-2">
               {budget !== null && toUnits(budget) !== priceUnits ? (
@@ -532,7 +529,7 @@ function TermsDialog({
 
           {remaining === BigInt(0) ? (
             <p className="rounded-lg bg-celeste-light/40 px-3 py-2 text-sm text-muted-foreground">
-              Si {name} acepta, depositas el total de {usdc(fromUnits(priceUnits))}.
+              Depositas el total de {usdc(fromUnits(priceUnits))}.
               Trustless Work, que opera el contrato, se queda con el{' '}
               {TRUSTLESS_WORK_FEE_PERCENT}% de cada pago y Pocket con el{' '}
               {POCKET_FEE_PERCENT}%, así que {name} recibe{' '}

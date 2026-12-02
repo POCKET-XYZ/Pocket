@@ -9,10 +9,13 @@ import type { Contract, Deliverable, Milestone } from '@prisma/client';
 import type { AuthUser } from '../../common/types/auth';
 import { PrismaService } from '../../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { PollarWalletsService } from '../pollar/pollar-wallets.service';
+import { StellarService } from '../stellar/stellar.service';
 import type { PreparedTransaction } from '../stellar/chain-operations.service';
 import { DeliverDto, KpiResultDto, RequestChangesDto } from './dto/milestone-actions.dto';
 import { EscrowService } from './escrow.service';
 import { PayoutsService } from './payouts.service';
+import { requireUsdcReady } from './usdc-ready';
 
 type MilestoneWithContract = Milestone & { contract: Contract };
 
@@ -26,9 +29,15 @@ export class MilestonesService {
     private readonly escrow: EscrowService,
     private readonly notifications: NotificationsService,
     private readonly payouts: PayoutsService,
+    private readonly stellar: StellarService,
+    private readonly wallets: PollarWalletsService,
   ) {}
 
-  /** The specialist submits the work for a milestone. Every version is kept. */
+  /**
+   * The specialist submits the work for a milestone. Every version is kept.
+   * The route takes the identity check, and the wallet has to take USDC: a
+   * delivery leads to a payment, and nobody accepted anything before.
+   */
   async deliver(
     user: AuthUser,
     milestoneId: string,
@@ -42,6 +51,10 @@ export class MilestonesService {
     if (milestone.status !== 'pending' && milestone.status !== 'changes_requested') {
       throw new BadRequestException('Este hito no está esperando una entrega');
     }
+    await requireUsdcReady(
+      { stellar: this.stellar, wallets: this.wallets, prisma: this.prisma },
+      user,
+    );
 
     const { results, ...delivery } = dto;
     const report = await this.kpiReport(milestone.contract.jobId, results ?? []);

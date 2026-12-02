@@ -16,8 +16,8 @@ export const Verified = () =>
 
 /**
  * Restrict a route to active accounts (see `isAccountActive`): sending the
- * account details is enough. A specialist builds a profile and applies before
- * the identity check that accepting a contract needs; a company builds its
+ * account details is enough. A specialist builds a profile, applies and gets
+ * hired before the identity check that delivering needs; a company builds its
  * profile and prepares jobs before the one that publishing a job needs.
  */
 export const ActiveAccount = () =>

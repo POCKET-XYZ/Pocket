@@ -112,10 +112,10 @@ export class EscrowService {
     try {
       problem = await this.deployedProblem(escrowId, input, amounts);
     } catch (error) {
-      // Unverified is unusable: free the step so accepting again deploys anew.
+      // Unverified is unusable: free the step so trying again deploys anew.
       await this.operations.markFailed(operation.txHash, error);
       throw new ServiceUnavailableException(
-        'No pudimos verificar el nuevo contrato en Stellar. Vuelve a aceptar en un minuto',
+        'No pudimos verificar el nuevo contrato en Stellar. Intenta de nuevo en un minuto',
       );
     }
     if (problem) {

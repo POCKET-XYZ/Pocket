@@ -52,6 +52,7 @@ import { date, dateTime, usdc } from '@/lib/format';
 import { useContractAction } from '@/lib/use-contract-action';
 import { useMoneyStep } from '@/lib/use-money-step';
 import { useNow } from '@/lib/use-now';
+import { useEnsureUsdc } from '@/components/usdc-status';
 import { useSigner } from '@/components/use-signer';
 import { prepareSignSubmit, type PreparedTransaction } from '@/lib/wallet';
 import { linkHost, safeHref } from '@/lib/links';
@@ -258,8 +259,23 @@ export function MilestoneCard({
         ) : null}
 
         <div className="flex flex-wrap gap-2">
+          {/* Hired before checking who they are: the first delivery takes it. */}
           {active &&
           isSpecialist &&
+          user.verificationStatus !== 'approved' &&
+          (milestone.status === 'pending' || milestone.status === 'changes_requested') ? (
+            <Button asChild>
+              <Link
+                href={`/verification?next=${encodeURIComponent(`/contracts/${contract.id}`)}`}
+              >
+                Verifica tu identidad para entregar
+              </Link>
+            </Button>
+          ) : null}
+
+          {active &&
+          isSpecialist &&
+          user.verificationStatus === 'approved' &&
           (milestone.status === 'pending' || milestone.status === 'changes_requested') ? (
             <DeliverDialog
               contractId={contract.id}
@@ -344,8 +360,9 @@ export function MilestoneCard({
             </Button>
           ) : null}
 
+          {/* A dispute, like a delivery, takes the expert's identity check first. */}
           {active &&
-          (isStartup || isSpecialist) &&
+          (isStartup || (isSpecialist && user.verificationStatus === 'approved')) &&
           DISPUTABLE.includes(milestone.status) &&
           !approving ? (
             <OpenDisputeDialog
@@ -536,6 +553,7 @@ function DeliverDialog({
   const [results, setResults] = useState<Record<string, string>>({});
   // The assistant's report and what was taken from it, reported on sending.
   const tracking = useRef<ReportTracking | null>(null);
+  const ensureUsdc = useEnsureUsdc();
   const deliver = useContractAction(
     contractId,
     async ({
@@ -547,6 +565,8 @@ function DeliverDialog({
       file: File | null;
       sent: { note: string; results: Record<string, string> };
     }) => {
+      // A delivery leads to a payment into this wallet: it must take USDC first.
+      await ensureUsdc();
       const deliverable = await api<Deliverable>(
         `/milestones/${milestoneId}/deliveries`,
         {

@@ -55,7 +55,7 @@ function Applications({ user }: { user: User }) {
       <Onboarding className="mb-6" />
       <PageHeader
         title="Mis postulaciones"
-        description="Cuando una empresa te elige, las condiciones aparecen en Contratos para que las aceptes."
+        description="Cuando una empresa te contrata, el contrato aparece en Contratos. No tienes que aceptar nada: empiezas cuando la empresa deposita el pago."
         actions={
           <Button asChild variant="outline">
             <Link href="/contracts">Mis contratos</Link>

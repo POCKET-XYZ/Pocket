@@ -49,10 +49,10 @@ export function useUsdcStatus(enabled = true) {
 }
 
 /**
- * Make sure a Pollar wallet takes USDC before a step that needs it (accepting
- * a contract, depositing): USDC is enabled right there, in the same click,
- * instead of the step being refused. A wallet the user holds is left as it
- * is, and the API says what it is missing.
+ * Make sure a Pollar wallet takes USDC before a step that needs it (applying,
+ * opening a hire, depositing, delivering): USDC is enabled right there, in
+ * the same click, instead of the step being refused. A wallet the user holds
+ * is left as it is, and the API says what it is missing.
  */
 export function useEnsureUsdc(): () => Promise<void> {
   const signer = useSigner();

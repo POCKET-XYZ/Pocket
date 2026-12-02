@@ -264,11 +264,15 @@ function historyOf(
     if (at) group.push({ at, timed: true, look, text, ...extra });
   };
 
+  // Terms that waited for the specialist, from before hires were made at once.
+  const sentTerms = contract.acceptedAt || contract.status === 'awaiting_specialist';
   add(
     start,
     contract.createdAt,
     'neutral',
-    `${startupName} envió los términos a ${specialistName}`,
+    sentTerms
+      ? `${startupName} envió los términos a ${specialistName}`
+      : `${startupName} contrató a ${specialistName}`,
   );
   add(start, contract.acceptedAt, 'accepted', `${specialistName} aceptó los términos`);
 

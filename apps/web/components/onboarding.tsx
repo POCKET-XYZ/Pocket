@@ -260,7 +260,7 @@ function stepsFor(
         ? [
             {
               title: 'Guarda el pago en el contrato',
-              text: 'Cuando el experto acepta, depositas el pago. Queda guardado hasta que apruebes cada hito.',
+              text: 'Cuando eliges al experto, depositas el pago. Queda guardado hasta que apruebes cada hito.',
               done: funded,
               action: toFund
                 ? { label: 'Depositar', href: `/contracts/${toFund.id}` }
@@ -273,7 +273,7 @@ function stepsFor(
             },
           ]
         : [
-            // Accepting a contract takes it, so it comes before the first delivery.
+            // The first delivery takes it.
             ...(kyc
               ? [
                   {
