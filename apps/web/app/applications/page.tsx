@@ -12,6 +12,7 @@ import { StatusBadge } from '@/components/status-badge';
 import { UsdcStatus } from '@/components/usdc-status';
 import { Button } from '@/components/ui/button';
 import { useConfirm } from '@/components/confirm-dialog';
+import { datesMovedSince } from '@/components/job-dates';
 import {
   Table,
   TableBody,
@@ -102,6 +103,11 @@ function Applications({ user }: { user: User }) {
                     >
                       {application.job.title}
                     </Link>
+                    {datesMovedSince(application, application.job) ? (
+                      <span className="mt-1 block w-fit rounded-full bg-warning/30 px-2 py-0.5 text-xs font-medium text-navy">
+                        La empresa cambió las fechas
+                      </span>
+                    ) : null}
                   </TableCell>
                   <TableCell>{usdc(application.price)}</TableCell>
                   <TableCell>{dateTime(application.createdAt)}</TableCell>

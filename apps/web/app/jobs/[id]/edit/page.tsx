@@ -47,8 +47,8 @@ function EditDraft({ user }: { user: User }) {
   if (job.data.status !== 'draft') {
     return (
       <EmptyState title="Este trabajo ya no se puede editar">
-        Solo se edita un borrador tuyo. Un trabajo publicado ya no cambia, porque los
-        expertos se postulan a lo que leyeron.
+        Solo se edita un borrador tuyo. De un trabajo publicado solo cambian las fechas,
+        desde su página, porque los expertos se postulan a lo que leyeron.
         <div>
           <Button asChild className="mt-4">
             <Link href={`/jobs/${id}`}>Ver el trabajo</Link>

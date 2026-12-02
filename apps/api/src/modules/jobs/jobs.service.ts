@@ -10,6 +10,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { JOB_COMPANY, jobsOfActiveStartup } from '../profiles/active-startup';
 import { BrowseJobsDto } from './dto/browse-jobs.dto';
 import { CreateJobDto, UpdateJobDto } from './dto/create-job.dto';
+import { JobDatesDto } from './dto/job-dates.dto';
 import { canSeeDraft } from './drafts';
 import { cleanKpis } from './kpis';
 import { REPORT_TEMPLATE_INFO } from './report-template-info';
@@ -65,7 +66,8 @@ export class JobsService {
 
   /**
    * Replace a draft with what the form sends now. Only drafts change: once a
-   * job is posted, specialists apply to what they read.
+   * job is posted, specialists apply to what they read, and only its dates
+   * move (`changeDates`).
    */
   async update(user: AuthUser, jobId: string, dto: UpdateJobDto): Promise<Job> {
     const job = await this.ownedJob(user, jobId);
@@ -93,6 +95,85 @@ export class JobsService {
       });
       return tx.job.findUniqueOrThrow({ where: { id: jobId } });
     });
+  }
+
+  /**
+   * Move the dates of a posted job that still takes applications: its
+   * deadline and every milestone's due date, nothing else. Specialists who
+   * applied before see that the dates changed after they applied.
+   */
+  async changeDates(user: AuthUser, jobId: string, dto: JobDatesDto) {
+    const job = await this.prisma.job.findUnique({
+      where: { id: jobId },
+      include: {
+        milestones: {
+          select: { id: true, title: true, dueDate: true },
+          orderBy: { position: 'asc' },
+        },
+      },
+    });
+    if (!job || job.startupId !== user.sub) {
+      throw new NotFoundException('No encontramos el trabajo');
+    }
+    if (job.status === 'draft') {
+      throw new BadRequestException(
+        'Este trabajo es un borrador: cambia sus fechas desde Editar borrador',
+      );
+    }
+    if (job.status !== 'open') {
+      throw new BadRequestException(NOT_OPEN_DATES);
+    }
+
+    const today = todayUtc();
+    if (dto.deadline < today) {
+      throw new BadRequestException('La fecha límite no puede estar en el pasado');
+    }
+    // A date for every milestone of the job, once each.
+    const dueDates = new Map(dto.milestones.map((each) => [each.id, each.dueDate]));
+    if (
+      dueDates.size !== dto.milestones.length ||
+      dueDates.size !== job.milestones.length ||
+      job.milestones.some((milestone) => !dueDates.has(milestone.id))
+    ) {
+      throw new BadRequestException('Envía una fecha para cada hito del trabajo');
+    }
+    const dueDateOf = (id: string) => dueDates.get(id) as string;
+    for (const milestone of job.milestones) {
+      if (dueDateOf(milestone.id) < today) {
+        throw new BadRequestException(
+          `La fecha de entrega de "${milestone.title}" está en el pasado`,
+        );
+      }
+      if (dueDateOf(milestone.id) > dto.deadline) {
+        throw new BadRequestException(
+          `La fecha de entrega de "${milestone.title}" es posterior a la fecha límite del trabajo (${dto.deadline})`,
+        );
+      }
+    }
+
+    const moved =
+      isoDate(job.deadline) !== dto.deadline ||
+      job.milestones.some((milestone) => isoDate(milestone.dueDate) !== dueDateOf(milestone.id));
+    // The same dates again change nothing, and tell applicants nothing.
+    if (!moved) return this.detail(jobId, user);
+
+    await this.prisma.$transaction(async (tx) => {
+      // Only while still open: not under a hire sent at the same moment.
+      const claimed = await tx.job.updateMany({
+        where: { id: jobId, status: 'open' },
+        data: { deadline: new Date(dto.deadline), datesChangedAt: new Date() },
+      });
+      if (claimed.count !== 1) {
+        throw new BadRequestException(NOT_OPEN_DATES);
+      }
+      for (const milestone of job.milestones) {
+        await tx.jobMilestone.updateMany({
+          where: { id: milestone.id, jobId },
+          data: { dueDate: new Date(dueDateOf(milestone.id)) },
+        });
+      }
+    });
+    return this.detail(jobId, user);
   }
 
   /**
@@ -312,7 +393,9 @@ function toListing({ startup, startupProfile, _count, ...job }: JobWithListing) 
 }
 
 const NOT_A_DRAFT_EDIT =
-  'Solo se puede editar un borrador. Un trabajo publicado ya no cambia.';
+  'Solo se puede editar un borrador. De un trabajo publicado solo cambian las fechas.';
+const NOT_OPEN_DATES =
+  'Solo se pueden cambiar las fechas de un trabajo que sigue recibiendo postulaciones';
 const NOT_A_DRAFT_DELETE =
   'Solo se puede eliminar un borrador. Un trabajo publicado se cierra.';
 const ALREADY_POSTED = 'Este trabajo ya está publicado';
