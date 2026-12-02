@@ -127,6 +127,8 @@ export class ApplicationsService {
             budget: true,
             deadline: true,
             status: true,
+            // An application sent before this date was sent to other dates.
+            datesChangedAt: true,
           },
         },
         contract: { select: { id: true, status: true } },

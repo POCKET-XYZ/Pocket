@@ -344,6 +344,9 @@ model Job {
   status           JobStatus       @default(open)
   // When it reached the board. Null while it is a draft.
   publishedAt      DateTime?       @map("published_at")
+  // When the startup last moved its dates after posting it. Null while they
+  // are the posted ones.
+  datesChangedAt   DateTime?       @map("dates_changed_at")
   createdAt        DateTime        @default(now()) @map("created_at")
   updatedAt        DateTime        @updatedAt @map("updated_at")
 

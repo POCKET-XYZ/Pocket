@@ -31,6 +31,16 @@ export function month(value: string): string {
   });
 }
 
+/** The day a moment fell on where the reader is, like `2 dic 2026`. */
+export function day(value: string | null | undefined): string {
+  if (!value) return '-';
+  return new Date(value).toLocaleDateString('es', {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+  });
+}
+
 export function dateTime(value: string | null | undefined): string {
   if (!value) return '-';
   return new Date(value).toLocaleString('es', {
