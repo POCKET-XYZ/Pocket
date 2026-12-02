@@ -497,8 +497,17 @@ export interface Job {
   status: JobStatus;
   /** When it reached the board. Null while it is a draft. */
   publishedAt: IsoDate | null;
+  /** When the startup last moved its dates after posting it. Null while they are the posted ones. */
+  datesChangedAt: IsoDate | null;
   createdAt: IsoDate;
   updatedAt: IsoDate;
+}
+
+/** PUT /jobs/:id/dates: new dates for a posted job, every milestone included. */
+export interface JobDatesInput {
+  /** Calendar date, YYYY-MM-DD. */
+  deadline: string;
+  milestones: { id: string; dueDate: string }[];
 }
 
 /** A job as listed on the board, with who posted it. */
@@ -657,7 +666,10 @@ export interface SpecialistDashboard extends DashboardCounts {
 
 /** GET /applications/mine: the specialist's applications with their job. */
 export interface MyApplication extends Application {
-  job: Pick<Job, 'id' | 'title' | 'category' | 'budget' | 'deadline' | 'status'>;
+  job: Pick<
+    Job,
+    'id' | 'title' | 'category' | 'budget' | 'deadline' | 'status' | 'datesChangedAt'
+  >;
 }
 
 // ---------------------------------------------------------------------------

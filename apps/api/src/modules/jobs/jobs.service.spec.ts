@@ -8,6 +8,7 @@ import type { PrismaService } from '../../prisma/prisma.service';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { CreateJobDto } from './dto/create-job.dto';
+import { JobDatesDto } from './dto/job-dates.dto';
 import { IDENTITY_TO_PUBLISH, JobsService } from './jobs.service';
 
 const startup: AuthUser = {
@@ -62,7 +63,12 @@ describe('JobsService', () => {
       deleteMany: jest.Mock;
       findUniqueOrThrow: jest.Mock;
     };
-    jobMilestone: { deleteMany: jest.Mock; createMany: jest.Mock; findFirst: jest.Mock };
+    jobMilestone: {
+      deleteMany: jest.Mock;
+      createMany: jest.Mock;
+      findFirst: jest.Mock;
+      updateMany: jest.Mock;
+    };
     jobKpi: { deleteMany: jest.Mock; createMany: jest.Mock };
     application: { updateMany: jest.Mock };
     user: { findUnique: jest.Mock };
@@ -86,6 +92,7 @@ describe('JobsService', () => {
         deleteMany: jest.fn(),
         createMany: jest.fn(),
         findFirst: jest.fn().mockResolvedValue(null),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       },
       jobKpi: { deleteMany: jest.fn(), createMany: jest.fn() },
       application: { updateMany: jest.fn() },
@@ -648,6 +655,181 @@ describe('JobsService', () => {
         prisma.job.findUnique.mockResolvedValue({ ...draft, startupId: 'startup-2' });
         await expect(service.remove(startup, 'job-1')).rejects.toBeInstanceOf(
           NotFoundException,
+        );
+      });
+    });
+
+    describe('changeDates', () => {
+      const M1 = '11111111-1111-4111-8111-111111111111';
+      const M2 = '22222222-2222-4222-8222-222222222222';
+      const posted = {
+        ...draft,
+        status: 'open',
+        deadline: new Date(futureDate(1)),
+        milestones: [
+          { id: M1, title: 'Guion', dueDate: new Date(futureDate(-1)) },
+          { id: M2, title: 'Video', dueDate: new Date(futureDate(1)) },
+        ],
+      };
+      const dates = {
+        deadline: futureDate(20),
+        milestones: [
+          { id: M1, dueDate: futureDate(7) },
+          { id: M2, dueDate: futureDate(20) },
+        ],
+      };
+
+      it('moves the deadline and every milestone, and dates the change', async () => {
+        prisma.job.findUnique.mockResolvedValue(posted);
+        await service.changeDates(startup, 'job-1', dates);
+        expect(prisma.job.updateMany).toHaveBeenCalledWith({
+          where: { id: 'job-1', status: 'open' },
+          data: { deadline: new Date(dates.deadline), datesChangedAt: expect.any(Date) },
+        });
+        expect(prisma.jobMilestone.updateMany).toHaveBeenCalledWith({
+          where: { id: M1, jobId: 'job-1' },
+          data: { dueDate: new Date(futureDate(7)) },
+        });
+        expect(prisma.jobMilestone.updateMany).toHaveBeenCalledWith({
+          where: { id: M2, jobId: 'job-1' },
+          data: { dueDate: new Date(futureDate(20)) },
+        });
+      });
+
+      it('takes the milestones in any order', async () => {
+        prisma.job.findUnique.mockResolvedValue(posted);
+        await service.changeDates(startup, 'job-1', {
+          ...dates,
+          milestones: [...dates.milestones].reverse(),
+        });
+        expect(prisma.jobMilestone.updateMany).toHaveBeenCalledTimes(2);
+      });
+
+      it('changes nothing, and tells nobody, when the dates are the same', async () => {
+        const fresh = {
+          ...posted,
+          deadline: new Date(dates.deadline),
+          milestones: [
+            { id: M1, title: 'Guion', dueDate: new Date(futureDate(7)) },
+            { id: M2, title: 'Video', dueDate: new Date(futureDate(20)) },
+          ],
+        };
+        prisma.job.findUnique.mockResolvedValue(fresh);
+        await service.changeDates(startup, 'job-1', dates);
+        expect(prisma.job.updateMany).not.toHaveBeenCalled();
+        expect(prisma.jobMilestone.updateMany).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ['a draft, edited in full instead', 'draft'],
+        ['a job with someone hired', 'in_progress'],
+        ['a finished job', 'completed'],
+        ['a closed job', 'closed'],
+      ])('refuses %s', async (_what, status) => {
+        prisma.job.findUnique.mockResolvedValue({ ...posted, status });
+        await expect(service.changeDates(startup, 'job-1', dates)).rejects.toBeInstanceOf(
+          BadRequestException,
+        );
+        expect(prisma.job.updateMany).not.toHaveBeenCalled();
+      });
+
+      it('refuses a job hired at the same moment', async () => {
+        prisma.job.findUnique.mockResolvedValue(posted);
+        prisma.job.updateMany.mockResolvedValue({ count: 0 });
+        await expect(service.changeDates(startup, 'job-1', dates)).rejects.toThrow(
+          'sigue recibiendo postulaciones',
+        );
+        expect(prisma.jobMilestone.updateMany).not.toHaveBeenCalled();
+      });
+
+      it("answers another startup's job as missing", async () => {
+        prisma.job.findUnique.mockResolvedValue({ ...posted, startupId: 'startup-2' });
+        await expect(service.changeDates(startup, 'job-1', dates)).rejects.toBeInstanceOf(
+          NotFoundException,
+        );
+      });
+
+      it('refuses a deadline in the past', async () => {
+        prisma.job.findUnique.mockResolvedValue(posted);
+        await expect(
+          service.changeDates(startup, 'job-1', { ...dates, deadline: futureDate(-1) }),
+        ).rejects.toThrow('La fecha límite no puede estar en el pasado');
+      });
+
+      it('accepts today', async () => {
+        prisma.job.findUnique.mockResolvedValue(posted);
+        await service.changeDates(startup, 'job-1', {
+          deadline: futureDate(0),
+          milestones: [
+            { id: M1, dueDate: futureDate(0) },
+            { id: M2, dueDate: futureDate(0) },
+          ],
+        });
+        expect(prisma.job.updateMany).toHaveBeenCalled();
+      });
+
+      it('refuses a milestone left in the past', async () => {
+        prisma.job.findUnique.mockResolvedValue(posted);
+        await expect(
+          service.changeDates(startup, 'job-1', {
+            ...dates,
+            milestones: [
+              { id: M1, dueDate: futureDate(-1) },
+              { id: M2, dueDate: futureDate(20) },
+            ],
+          }),
+        ).rejects.toThrow('La fecha de entrega de "Guion" está en el pasado');
+      });
+
+      it('refuses a milestone due after the deadline', async () => {
+        prisma.job.findUnique.mockResolvedValue(posted);
+        await expect(
+          service.changeDates(startup, 'job-1', {
+            ...dates,
+            milestones: [
+              { id: M1, dueDate: futureDate(7) },
+              { id: M2, dueDate: futureDate(21) },
+            ],
+          }),
+        ).rejects.toThrow('"Video" es posterior a la fecha límite');
+      });
+
+      it.each([
+        ['one is missing', [{ id: M1, dueDate: futureDate(7) }]],
+        [
+          'one is not of this job',
+          [
+            { id: M1, dueDate: futureDate(7) },
+            { id: '33333333-3333-4333-8333-333333333333', dueDate: futureDate(7) },
+          ],
+        ],
+        [
+          'one comes twice',
+          [
+            { id: M1, dueDate: futureDate(7) },
+            { id: M1, dueDate: futureDate(8) },
+            { id: M2, dueDate: futureDate(9) },
+          ],
+        ],
+      ])('needs a date for every milestone: refuses when %s', async (_why, milestones) => {
+        prisma.job.findUnique.mockResolvedValue(posted);
+        await expect(
+          service.changeDates(startup, 'job-1', { ...dates, milestones }),
+        ).rejects.toThrow('Envía una fecha para cada hito del trabajo');
+        expect(prisma.job.updateMany).not.toHaveBeenCalled();
+      });
+
+      it('takes only calendar dates and milestone ids', async () => {
+        const errors = await validate(
+          plainToInstance(JobDatesDto, {
+            deadline: '2026-12-31T00:00:00Z',
+            milestones: [{ id: 'not-an-id', dueDate: '31/12/2026' }],
+          }),
+        );
+        const flat = (list: typeof errors): string[] =>
+          list.flatMap((error) => [error.property, ...flat(error.children ?? [])]);
+        expect(flat(errors)).toEqual(
+          expect.arrayContaining(['deadline', 'id', 'dueDate']),
         );
       });
     });

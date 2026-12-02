@@ -27,6 +27,7 @@ import { ApplicationsService } from './applications.service';
 import { ApplyDto } from './dto/apply.dto';
 import { BrowseJobsDto } from './dto/browse-jobs.dto';
 import { CreateJobDto, UpdateJobDto } from './dto/create-job.dto';
+import { JobDatesDto } from './dto/job-dates.dto';
 import { JobsService } from './jobs.service';
 import {
   MAX_REPORT_TEMPLATE_BYTES,
@@ -75,7 +76,7 @@ export class JobsController {
     return this.jobs.detail(id, user);
   }
 
-  /** Replace a draft. A posted job no longer changes. */
+  /** Replace a draft. Of a posted job, only the dates change (below). */
   @ApiBearerAuth()
   @Roles('startup')
   @ActiveAccount()
@@ -86,6 +87,19 @@ export class JobsController {
     @Body() dto: UpdateJobDto,
   ) {
     return this.jobs.update(user, id, dto);
+  }
+
+  /** Move the deadline and milestone dates of a posted job still taking applications. */
+  @ApiBearerAuth()
+  @Roles('startup')
+  @ActiveAccount()
+  @Put(':id/dates')
+  changeDates(
+    @CurrentUser() user: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: JobDatesDto,
+  ) {
+    return this.jobs.changeDates(user, id, dto);
   }
 
   /** Post a draft to the board. */

@@ -42,7 +42,8 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { api, errorMessage } from '@/lib/api';
 import { useMyProfile } from '@/lib/use-my-profile';
-import { CATEGORY_LABELS, date, isoInDays, usdc } from '@/lib/format';
+import { CATEGORY_LABELS, date, day, isoInDays, usdc } from '@/lib/format';
+import { ChangeDatesButton, datesMovedSince, hasPastDates } from '@/components/job-dates';
 import { UrlInput } from '@/components/url-input';
 import { useEnsureUsdc } from '@/components/usdc-status';
 import {
@@ -111,7 +112,14 @@ export default function JobPage() {
           <CardContent className="space-y-6 pt-6">
             <dl className="grid grid-cols-2 gap-4 sm:grid-cols-4">
               <Detail label="Presupuesto">{usdc(data.budget)}</Detail>
-              <Detail label="Fecha límite">{date(data.deadline)}</Detail>
+              <Detail label="Fecha límite">
+                {date(data.deadline)}
+                {data.datesChangedAt ? (
+                  <span className="block text-xs font-normal text-muted-foreground">
+                    Fechas cambiadas el {day(data.datesChangedAt)}
+                  </span>
+                ) : null}
+              </Detail>
               <Detail label="Categoría">{CATEGORY_LABELS[data.category]}</Detail>
               <Detail label="Estado">
                 <StatusBadge status={data.status} />
@@ -316,11 +324,23 @@ function ApplyCard({ job, user }: { job: JobListing; user: User }) {
             {existing.estimatedDays === 1 ? 'día' : 'días'}
           </CardDescription>
         </CardHeader>
-        <CardContent className="flex items-center justify-between">
-          <StatusBadge feminine status={existing.status} />
-          <Button asChild variant="link">
-            <Link href="/applications">Mis postulaciones</Link>
-          </Button>
+        <CardContent className="space-y-3">
+          {datesMovedSince(existing, job) ? (
+            <Alert className="border-warning bg-warning/20">
+              <AlertTitle>La empresa cambió las fechas</AlertTitle>
+              <AlertDescription>
+                Lo hizo el {day(job.datesChangedAt)}, después de tu postulación. Revisa
+                la nueva fecha límite y el plan de pagos. Si ya no te dan los tiempos,
+                puedes retirar tu postulación.
+              </AlertDescription>
+            </Alert>
+          ) : null}
+          <div className="flex items-center justify-between">
+            <StatusBadge feminine status={existing.status} />
+            <Button asChild variant="link">
+              <Link href="/applications">Mis postulaciones</Link>
+            </Button>
+          </div>
         </CardContent>
       </Card>
     );
@@ -546,7 +566,7 @@ function DraftCard({ job, verified }: { job: JobListing; verified: boolean }) {
         <CardTitle>Tu borrador</CardTitle>
         <CardDescription>
           Revisa el alcance, el plan de pagos y las fechas. Cuando lo publiques, los
-          expertos lo verán en Trabajos y ya no se podrá editar.
+          expertos lo verán en Trabajos y solo podrás cambiar sus fechas.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-2">
@@ -558,7 +578,7 @@ function DraftCard({ job, verified }: { job: JobListing; verified: boolean }) {
               const confirmed = await confirm({
                 title: '¿Publicar este trabajo?',
                 description:
-                  'Los expertos lo verán en Trabajos y podrán postularse. Después ya no se puede editar.',
+                  'Los expertos lo verán en Trabajos y podrán postularse. Después solo podrás cambiar sus fechas.',
                 confirmText: 'Publicar',
               });
               if (confirmed) publish.mutate();
@@ -631,6 +651,20 @@ function OwnerCard({ job }: { job: JobListing }) {
         <Button asChild className="w-full">
           <Link href={`/jobs/${job.id}/applicants`}>Revisar postulantes</Link>
         </Button>
+        {job.status === 'open' ? (
+          <div className="space-y-2 border-t border-border pt-3">
+            {hasPastDates(job) ? (
+              <Alert className="border-warning bg-warning/20">
+                <AlertTitle>Una fecha de este trabajo ya pasó</AlertTitle>
+                <AlertDescription>
+                  Cámbiala para que los expertos vean fechas que todavía se pueden
+                  cumplir.
+                </AlertDescription>
+              </Alert>
+            ) : null}
+            <ChangeDatesButton job={job} />
+          </div>
+        ) : null}
         {job.status === 'open' ? (
           <div className="space-y-2 border-t border-border pt-3">
             <p className="text-sm font-medium text-navy">Compartir</p>
