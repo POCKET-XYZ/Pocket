@@ -428,7 +428,7 @@ function Verification({ user }: { user: User }) {
           return 'Estamos recibiendo el resultado de tu verificación. Toma unos segundos.';
         }
         return isSpecialist
-          ? 'Tu cuenta está activa: ya puedes armar tu perfil y postularte. Para aceptar un contrato falta verificar tu identidad.'
+          ? 'Tu cuenta está activa: ya puedes armar tu perfil y postularte. Antes de tu primera entrega falta verificar tu identidad.'
           : 'Tu cuenta está activa: ya puedes armar el perfil de tu empresa y preparar tus trabajos. Para publicar uno falta verificar tu identidad.';
       default:
         return 'Completa el formulario de abajo para activar tu cuenta.';
@@ -452,7 +452,7 @@ function IdentityCheck({
   onStart,
 }: {
   started: boolean;
-  /** What needs it: a specialist accepting a contract, a company publishing a job. */
+  /** What needs it: a specialist's first delivery, a company publishing a job. */
   purpose: 'contract' | 'job';
   busy: boolean;
   onStart: () => void;
@@ -468,7 +468,7 @@ function IdentityCheck({
           {started
             ? 'Empezaste la verificación pero no la terminaste. Puedes continuar donde la dejaste.'
             : purpose === 'contract'
-              ? 'Lo necesitas para aceptar un contrato. Lo hace Didit, un servicio de verificación de identidad, en unos minutos.'
+              ? 'Lo necesitas antes de tu primera entrega en un contrato. Lo hace Didit, un servicio de verificación de identidad, en unos minutos.'
               : 'Lo necesitas para publicar un trabajo. Lo hace Didit, un servicio de verificación de identidad, en unos minutos.'}
         </CardDescription>
       </CardHeader>

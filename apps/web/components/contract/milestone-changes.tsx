@@ -18,7 +18,7 @@ import {
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { api, errorMessage } from '@/lib/api';
-import { date, todayIso } from '@/lib/format';
+import { date, todayIso, usdc } from '@/lib/format';
 
 /** Milestones whose details can still change: not delivered, paid or disputed. */
 const EDITABLE = ['pending', 'changes_requested'];
@@ -173,18 +173,36 @@ const FIELD_LABELS: Record<MilestoneChange['field'], string> = {
   dueDate: 'Fecha de entrega',
   description: 'Qué se entrega',
   acceptanceCriteria: 'Qué debe cumplir para aprobarse',
+  title: 'Nombre',
+  amount: 'Monto',
+  price: 'Precio total',
+  milestones: 'Cantidad de hitos',
 };
 
+/** Changes that touch the money: made only before the deposit. */
+const MONEY_FIELDS: MilestoneChange['field'][] = ['price', 'amount', 'milestones', 'title'];
+
 function describeChange(change: MilestoneChange): string {
-  if (change.field === 'dueDate') {
-    return `${date(change.before)} → ${date(change.after)}`;
+  switch (change.field) {
+    case 'dueDate':
+      return `${date(change.before)} → ${date(change.after)}`;
+    case 'price':
+    case 'amount':
+      return `${usdc(change.before)} → ${usdc(change.after)}`;
+    case 'milestones':
+      return `${change.before} → ${change.after}`;
+    case 'title':
+      return `"${change.before}" → "${change.after}"`;
+    default:
+      return change.after ? `"${change.after}"` : 'se quitó';
   }
-  return change.after ? `"${change.after}"` : 'se quitó';
 }
 
 /**
  * What the startup changed since the specialist last opened the contract,
- * shown once in a small window. Nothing to accept: the escrow did not change.
+ * shown once in a small window. Nothing to accept: before the deposit the
+ * specialist can still turn the contract down, and after it only dates and
+ * texts change.
  */
 export function ChangesNotice({ contract }: { contract: ContractDetail }) {
   const queryClient = useQueryClient();
@@ -197,6 +215,7 @@ export function ChangesNotice({ contract }: { contract: ContractDetail }) {
     },
   });
   if (changes.length === 0) return null;
+  const money = changes.some((change) => MONEY_FIELDS.includes(change.field));
 
   function close() {
     setDismissed(true);
@@ -207,9 +226,13 @@ export function ChangesNotice({ contract }: { contract: ContractDetail }) {
     <Dialog open={!dismissed} onOpenChange={(next) => (next ? null : close())}>
       <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>La empresa cambió detalles del contrato</DialogTitle>
+          <DialogTitle>
+            {money ? 'La empresa cambió tu contrato' : 'La empresa cambió detalles del contrato'}
+          </DialogTitle>
           <DialogDescription>
-            Los montos y el pago protegido siguen igual. Esto es lo que cambió:
+            {money
+              ? 'Lo cambió antes de depositar el pago. No tienes que aceptar nada; si ya no puedes hacerlo, puedes rechazar el contrato. Esto es lo que cambió:'
+              : 'Los montos y el pago protegido siguen igual. Esto es lo que cambió:'}
           </DialogDescription>
         </DialogHeader>
         <ul className="space-y-3 text-sm">
@@ -219,7 +242,9 @@ export function ChangesNotice({ contract }: { contract: ContractDetail }) {
               className="rounded-lg border border-border px-3 py-2"
             >
               <p className="font-medium text-navy wrap-anywhere">
-                Hito {change.position + 1}: {change.title}
+                {change.position < 0
+                  ? 'Contrato'
+                  : `Hito ${change.position + 1}: ${change.title}`}
               </p>
               <p className="whitespace-pre-line text-muted-foreground wrap-anywhere">
                 {FIELD_LABELS[change.field]}: {describeChange(change)}

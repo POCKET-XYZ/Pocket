@@ -5,23 +5,30 @@ import { cn } from '@/lib/utils';
 /** The four steps every contract goes through, as each side reads them. */
 const STEPS = {
   specialist: [
-    'Aceptas los términos',
+    'La empresa te contrata',
     'La empresa deposita el pago',
     'Entregas cada hito y recibes su pago al aprobarse',
     'Contrato completado',
   ],
   startup: [
-    'El experto acepta los términos',
+    'Eliges al experto',
     'Depositas el pago',
     'El experto entrega cada hito y tú lo apruebas',
     'Contrato completado',
   ],
   other: [
-    'El experto acepta los términos',
+    'La empresa elige al experto',
     'La empresa deposita el pago',
     'Entregas y pagos por hito',
     'Contrato completado',
   ],
+} as const;
+
+/** The first step of terms sent before hires were made at once: they wait for the specialist. */
+const ACCEPT_FIRST = {
+  specialist: 'Aceptas los términos',
+  startup: 'El experto acepta los términos',
+  other: 'El experto acepta los términos',
 } as const;
 
 /** Where the contract is in its four steps: done ones checked, the current one marked. */
@@ -33,12 +40,17 @@ export function ContractSteps({
   user: User;
 }) {
   if (contract.status === 'cancelled') return null;
-  const labels =
+  const side =
     user.id === contract.specialistId
-      ? STEPS.specialist
+      ? 'specialist'
       : user.id === contract.startupId
-        ? STEPS.startup
-        : STEPS.other;
+        ? 'startup'
+        : 'other';
+  const [first, ...rest] = STEPS[side];
+  const labels = [
+    contract.status === 'awaiting_specialist' ? ACCEPT_FIRST[side] : first,
+    ...rest,
+  ];
   const current =
     contract.status === 'awaiting_specialist'
       ? 0

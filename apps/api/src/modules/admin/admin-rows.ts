@@ -248,7 +248,7 @@ export function attentionOf(
       items.push({
         ...base,
         flag: 'awaiting_funding',
-        detail: 'El experto aceptó y falta el depósito de la empresa',
+        detail: 'Contratado: falta el depósito de la empresa',
         since: (source.acceptedAt ?? source.createdAt).toISOString(),
       });
     }

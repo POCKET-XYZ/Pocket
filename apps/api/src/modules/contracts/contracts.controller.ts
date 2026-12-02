@@ -140,6 +140,19 @@ export class ContractsController {
     return this.contracts.withdrawOffer(user, id);
   }
 
+  /**
+   * The hire's escrow, created when it could not be at the hire: asked by the
+   * startup before depositing, and by the specialist when they open it. A
+   * specialist hired before the identity check can ask too.
+   */
+  @Roles('startup', 'specialist')
+  @ActiveAccount()
+  @RateLimit(ESCROW_RATE_LIMIT)
+  @Post(':id/escrow')
+  prepareEscrow(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    return this.contracts.prepareEscrow(user, id);
+  }
+
   /** Funding transaction for the startup's wallet to sign. */
   @Roles('startup')
   @Verified()

@@ -141,32 +141,32 @@ function Dashboard({ data, inPeriod }: { data: ManagerMetrics; inPeriod: string 
           value={marketplace.averageApplicationsPerJob ?? '-'}
           hint={`Promedio de los trabajos publicados ${inPeriod}`}
         />
-        <StatTile label="Ofertas enviadas" value={count(offers.sent)} hint={inPeriod} />
+        <StatTile label="Contrataciones" value={count(offers.sent)} hint={inPeriod} />
         <StatTile
-          label="Ofertas aceptadas"
+          label="Contrataciones en pie"
           value={count(offers.accepted)}
-          hint={inPeriod}
+          hint={`Sin rechazar ni cancelar, ${inPeriod}`}
         />
         <StatTile
-          label="Ofertas rechazadas"
+          label="Rechazadas por el experto"
           value={count(offers.declined)}
           hint={inPeriod}
         />
         <StatTile
-          label="Ofertas retiradas"
+          label="Canceladas por la empresa"
           value={offers.withdrawn === null ? 'Sin registro' : count(offers.withdrawn)}
-          hint="Una oferta retirada se borra, así que no deja registro"
+          hint="Una contratación cancelada antes del depósito se borra, así que no deja registro"
         />
         <StatTile
-          label="Ofertas esperando respuesta"
+          label="Términos sin responder"
           value={count(offers.awaitingReply)}
-          hint="Ahora mismo"
+          hint="Ahora mismo. Solo los enviados antes de contratar sin aceptación"
         />
         <StatTile
           label="Tiempo hasta la primera contratación"
           value={marketplace.medianDaysToFirstHire ?? '-'}
           unit={marketplace.medianDaysToFirstHire === null ? undefined : 'días'}
-          hint={`Mediana, desde la publicación hasta la primera oferta aceptada, ${inPeriod}`}
+          hint={`Mediana, desde la publicación hasta la primera contratación, ${inPeriod}`}
         />
       </Section>
 
@@ -239,7 +239,7 @@ function Dashboard({ data, inPeriod }: { data: ManagerMetrics; inPeriod: string 
         <StatTile
           label="Esperando el depósito"
           value={count(health.staleAwaitingFunding)}
-          hint="Aceptados hace más de 3 días y todavía sin depósito"
+          hint="Contratados hace más de 3 días y todavía sin depósito"
           attention={health.staleAwaitingFunding > 0}
         />
       </Section>

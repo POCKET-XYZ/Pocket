@@ -147,6 +147,11 @@ export const ApiErrorCode = {
   UsdcTrustlineRequired: 'USDC_TRUSTLINE_REQUIRED',
   /** The wallet does not hold enough spendable USDC to fund the escrow. */
   InsufficientUsdc: 'INSUFFICIENT_USDC',
+  /**
+   * The hired specialist's wallet cannot take USDC yet, so the escrow that
+   * pays them cannot be created. It gets ready when they open the contract.
+   */
+  SpecialistWalletNotReady: 'SPECIALIST_WALLET_NOT_READY',
 } as const;
 export type ApiErrorCode = (typeof ApiErrorCode)[keyof typeof ApiErrorCode];
 
@@ -867,12 +872,22 @@ export interface ContractDetail extends Contract {
   pendingChanges?: MilestoneChange[] | null;
 }
 
-/** One detail of a milestone the startup changed after acceptance. */
+/**
+ * One detail the startup changed after the hire. Position -1 is the contract
+ * as a whole: its price, or how many milestones it has.
+ */
 export interface MilestoneChange {
   position: number;
   title: string;
-  field: 'dueDate' | 'description' | 'acceptanceCriteria';
-  /** Dates as AAAA-MM-DD; texts as written. */
+  field:
+    | 'dueDate'
+    | 'description'
+    | 'acceptanceCriteria'
+    | 'title'
+    | 'amount'
+    | 'price'
+    | 'milestones';
+  /** Dates as AAAA-MM-DD; amounts in USDC; texts as written. */
   before: string | null;
   after: string | null;
   at: IsoDate;

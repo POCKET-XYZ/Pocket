@@ -17,10 +17,14 @@ const PERIOD_DAYS: Record<MetricsPeriod, number | null> = {
 /** How many weeks the small charts show, the current one included. */
 export const SERIES_WEEKS = 12;
 
-/** A contract accepted this long ago and still not funded needs a nudge. */
+/** A hire this old and still not funded needs a nudge. */
 export const STALE_FUNDING_DAYS = 3;
 
-/** Contract statuses reached only once the specialist accepted the offer. */
+/**
+ * Contract statuses of a hire that stands: made at once, or, before hires
+ * were, accepted by the specialist. Its date is accepted_at, or created_at
+ * for a hire made at once.
+ */
 const ACCEPTED_STATUSES = Prisma.sql`('awaiting_funding', 'active', 'completed')`;
 
 /**
@@ -145,7 +149,8 @@ export class MetricsService {
           SELECT
             COUNT(*) FILTER (WHERE created_at >= ${since}::timestamp)::int AS offers_sent,
             COUNT(*) FILTER (
-              WHERE status IN ${ACCEPTED_STATUSES} AND accepted_at >= ${since}::timestamp
+              WHERE status IN ${ACCEPTED_STATUSES}
+                AND COALESCE(accepted_at, created_at) >= ${since}::timestamp
             )::int AS offers_accepted,
             COUNT(*) FILTER (
               WHERE status = 'cancelled' AND cancelled_at >= ${since}::timestamp
@@ -158,14 +163,16 @@ export class MetricsService {
               WHERE status = 'completed' AND completed_at >= ${since}::timestamp
             )::int AS jobs_completed,
             COUNT(*) FILTER (
-              WHERE status = 'awaiting_funding' AND accepted_at < ${staleBefore}::timestamp
+              WHERE status = 'awaiting_funding'
+                AND COALESCE(accepted_at, created_at) < ${staleBefore}::timestamp
             )::int AS stale_awaiting_funding,
             (
               SELECT percentile_cont(0.5) WITHIN GROUP (
                 ORDER BY EXTRACT(EPOCH FROM (hires.first_accepted - hires.posted))::float8 / 86400
               )
               FROM (
-                SELECT j.created_at AS posted, MIN(c.accepted_at) AS first_accepted
+                SELECT j.created_at AS posted,
+                  MIN(COALESCE(c.accepted_at, c.created_at)) AS first_accepted
                 FROM jobs j JOIN contracts c ON c.job_id = j.id
                 WHERE c.status IN ${ACCEPTED_STATUSES}
                 GROUP BY j.id, j.created_at

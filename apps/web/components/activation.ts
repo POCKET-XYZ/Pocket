@@ -64,9 +64,9 @@ export function accountBadgeStatus(user: Account): string {
     : user.verificationStatus;
 }
 
-/** Why a specialist verifies their identity, where accepting a contract needs it. */
+/** Why a specialist verifies their identity, where delivering in a contract needs it. */
 export const IDENTITY_FOR_CONTRACT =
-  'Antes de aceptar tu primer contrato, Pocket verifica tu identidad con tu documento y una selfie. Toma unos minutos y se hace una sola vez.';
+  'Antes de tu primera entrega, Pocket verifica tu identidad con tu documento y una selfie. Toma unos minutos y se hace una sola vez.';
 
 /** Why a company verifies its identity, where publishing a job needs it. */
 export const IDENTITY_FOR_JOB =

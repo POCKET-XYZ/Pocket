@@ -9,6 +9,8 @@ import type { PrismaService } from '../../prisma/prisma.service';
 import type { NotificationsService } from '../notifications/notifications.service';
 import type { EscrowService } from './escrow.service';
 import type { PayoutsService } from './payouts.service';
+import type { PollarWalletsService } from '../pollar/pollar-wallets.service';
+import type { StellarService } from '../stellar/stellar.service';
 import { MilestonesService, NOT_MEASURABLE } from './milestones.service';
 
 const startup: AuthUser = {
@@ -62,6 +64,7 @@ describe('MilestonesService', () => {
     contract: { updateMany: jest.Mock; findUniqueOrThrow: jest.Mock };
     job: { update: jest.Mock; findUniqueOrThrow: jest.Mock };
     jobKpi: { findMany: jest.Mock };
+    user: { findUnique: jest.Mock };
     $transaction: jest.Mock;
   };
   let escrow: {
@@ -74,6 +77,8 @@ describe('MilestonesService', () => {
   };
   let notifications: { notifyUsers: jest.Mock };
   let payouts: { readMissing: jest.Mock };
+  let stellar: { usdcReadiness: jest.Mock };
+  let wallets: { activate: jest.Mock };
   let service: MilestonesService;
 
   beforeEach(() => {
@@ -108,6 +113,7 @@ describe('MilestonesService', () => {
       },
       // Jobs have no KPIs unless a test gives them some.
       jobKpi: { findMany: jest.fn().mockResolvedValue([]) },
+      user: { findUnique: jest.fn().mockResolvedValue({ walletCustody: 'pollar' }) },
       // A batch runs its operations; an interactive one runs with the client.
       $transaction: jest.fn((arg: unknown) =>
         typeof arg === 'function'
@@ -126,11 +132,16 @@ describe('MilestonesService', () => {
     };
     notifications = { notifyUsers: jest.fn() };
     payouts = { readMissing: jest.fn().mockResolvedValue(undefined) };
+    // The specialist's wallet takes USDC unless a test says otherwise.
+    stellar = { usdcReadiness: jest.fn().mockResolvedValue('ready') };
+    wallets = { activate: jest.fn().mockResolvedValue(false) };
     service = new MilestonesService(
       prisma as unknown as PrismaService,
       escrow as unknown as EscrowService,
       notifications as unknown as NotificationsService,
       payouts as unknown as PayoutsService,
+      stellar as unknown as StellarService,
+      wallets as unknown as PollarWalletsService,
     );
   });
 
@@ -169,6 +180,15 @@ describe('MilestonesService', () => {
       await expect(
         service.deliver(specialist, 'milestone-1', { url: 'https://example.com' }),
       ).rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    it('needs a wallet that can be paid in USDC, since nobody accepted anything before', async () => {
+      prisma.milestone.findUnique.mockResolvedValue(milestone('pending'));
+      stellar.usdcReadiness.mockResolvedValue('no_trustline');
+      await expect(
+        service.deliver(specialist, 'milestone-1', { url: 'https://example.com' }),
+      ).rejects.toMatchObject({ response: { code: 'USDC_TRUSTLINE_REQUIRED' } });
+      expect(prisma.milestone.update).not.toHaveBeenCalled();
     });
 
     describe('results report', () => {

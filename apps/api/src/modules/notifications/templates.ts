@@ -10,17 +10,20 @@ export type NotificationEvent =
   | { type: 'application_received'; jobId: string; jobTitle: string }
   | { type: 'application_not_selected'; jobTitle: string }
   | {
-      type: 'offer_received';
+      type: 'hired';
       contractId: string;
       jobTitle: string;
-      /** The startup offers a price other than the one the specialist asked. */
+      /** The startup pays a price other than the one the specialist asked. */
       counteroffer?: { offered: string; asked: string };
+      /** The escrow waits for the specialist to open the contract (their wallet). */
+      escrowPending?: boolean;
     }
   | { type: 'offer_declined'; contractId: string; jobTitle: string }
   | { type: 'offer_withdrawn'; jobTitle: string }
   | { type: 'offer_updated'; contractId: string; jobTitle: string }
   | { type: 'terms_accepted'; contractId: string; jobTitle: string }
-  | { type: 'escrow_funded'; contractId: string }
+  /** identityPending: the specialist still has to verify who they are before delivering. */
+  | { type: 'escrow_funded'; contractId: string; identityPending?: boolean }
   | { type: 'milestone_delivered'; contractId: string; milestoneTitle: string }
   | {
       type: 'changes_requested';
@@ -102,24 +105,28 @@ function content(event: NotificationEvent): Content {
         ],
         button: { label: 'Ver trabajos', path: '/jobs' },
       };
-    case 'offer_received':
+    case 'hired':
       return {
-        subject: `Te quieren contratar para "${event.jobTitle}"`,
-        paragraphs: event.counteroffer
-          ? [
-              `Una empresa quiere contratarte para "${event.jobTitle}" y te ofrece ${event.counteroffer.offered} USDC. Tú pediste ${event.counteroffer.asked} USDC.`,
-              'Revisa los hitos y los montos, y acepta o rechaza los términos. Si quieres hablar el precio, escríbele a la empresa por el chat del contrato.',
-            ]
-          : [
-              `Una empresa quiere contratarte para "${event.jobTitle}". Revisa los hitos y los montos, y acepta o rechaza los términos.`,
-            ],
-        button: { label: 'Ver los términos', path: `/contracts/${event.contractId}` },
+        subject: `Te contrataron para "${event.jobTitle}"`,
+        paragraphs: [
+          event.counteroffer
+            ? `Una empresa te contrató para "${event.jobTitle}" por ${event.counteroffer.offered} USDC. Tú pediste ${event.counteroffer.asked} USDC.`
+            : `Una empresa te contrató para "${event.jobTitle}".`,
+          'No tienes que aceptar nada: en el contrato ves los hitos, los montos y las fechas. Empieza cuando la empresa deposite el pago; te avisamos cuando pase.',
+          ...(event.escrowPending
+            ? [
+                'Abre el contrato en Pocket: así queda lista tu billetera para recibir los pagos y la empresa puede depositar.',
+              ]
+            : []),
+          'Si no puedes hacerlo, puedes rechazar el contrato antes del depósito.',
+        ],
+        button: { label: 'Ver el contrato', path: `/contracts/${event.contractId}` },
       };
     case 'offer_declined':
       return {
-        subject: `El experto no aceptó los términos de "${event.jobTitle}"`,
+        subject: `El experto rechazó el contrato de "${event.jobTitle}"`,
         paragraphs: [
-          `El experto no aceptó los términos para "${event.jobTitle}". Tu trabajo sigue abierto: puedes elegir a otro postulante.`,
+          `El experto rechazó el contrato para "${event.jobTitle}". Tu trabajo sigue abierto: puedes elegir a otro postulante.`,
         ],
         button: {
           label: 'Elegir a otro postulante',
@@ -128,19 +135,20 @@ function content(event: NotificationEvent): Content {
       };
     case 'offer_withdrawn':
       return {
-        subject: `La empresa retiró los términos de "${event.jobTitle}"`,
+        subject: `La empresa canceló tu contratación para "${event.jobTitle}"`,
         paragraphs: [
-          `La empresa retiró los términos que te envió para "${event.jobTitle}". Tu postulación sigue en pie, y si te manda nuevos términos te avisamos.`,
+          `La empresa canceló tu contratación para "${event.jobTitle}" antes de depositar el pago. Tu postulación sigue en pie: si te vuelve a elegir, te avisamos.`,
         ],
         button: { label: 'Ver mis postulaciones', path: '/applications' },
       };
     case 'offer_updated':
       return {
-        subject: `La empresa cambió los términos de "${event.jobTitle}"`,
+        subject: `La empresa cambió tu contrato de "${event.jobTitle}"`,
         paragraphs: [
-          `La empresa cambió los términos que te envió para "${event.jobTitle}": puede ser el precio, los hitos o las fechas. Revísalos y acepta o rechaza los nuevos.`,
+          `La empresa cambió tu contrato para "${event.jobTitle}": puede ser el precio, los hitos o las fechas. No tienes que aceptar nada; en el contrato ves qué cambió.`,
+          'Si con los cambios ya no puedes hacerlo, puedes rechazar el contrato antes de que la empresa deposite el pago.',
         ],
-        button: { label: 'Ver los términos', path: `/contracts/${event.contractId}` },
+        button: { label: 'Ver el contrato', path: `/contracts/${event.contractId}` },
       };
     case 'terms_accepted':
       return {
@@ -155,6 +163,11 @@ function content(event: NotificationEvent): Content {
         subject: 'El pago está depositado: ya puedes empezar',
         paragraphs: [
           'La empresa depositó el pago en tu contrato. El dinero queda guardado en el contrato y se libera con cada hito aprobado: ya puedes empezar a trabajar.',
+          ...(event.identityPending
+            ? [
+                'Antes de tu primera entrega, verifica tu identidad en Pocket con tu documento y una selfie. Toma unos minutos y se hace una sola vez.',
+              ]
+            : []),
         ],
         button: { label: 'Ver el contrato', path: `/contracts/${event.contractId}` },
       };

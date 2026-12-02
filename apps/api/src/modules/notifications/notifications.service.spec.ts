@@ -191,24 +191,56 @@ describe('templates', () => {
 
   it('keeps a subject on one line whatever the title holds', () => {
     const email = render(
-      { type: 'offer_received', contractId: 'c-1', jobTitle: 'Growth\nplan' },
+      { type: 'hired', contractId: 'c-1', jobTitle: 'Growth\nplan' },
       'https://pocket.example',
     );
-    expect(email.subject).toBe('Te quieren contratar para "Growth plan"');
+    expect(email.subject).toBe('Te contrataron para "Growth plan"');
   });
 
-  it('tells the specialist when the price offered is not the one they asked', () => {
+  it('tells the specialist when the price paid is not the one they asked', () => {
     const email = render(
       {
-        type: 'offer_received',
+        type: 'hired',
         contractId: 'c-1',
         jobTitle: 'Growth plan',
         counteroffer: { offered: '105', asked: '175' },
       },
       'https://pocket.example',
     );
-    expect(email.text).toContain('te ofrece 105 USDC. Tú pediste 175 USDC.');
-    expect(email.text).toContain('chat del contrato');
+    expect(email.text).toContain('por 105 USDC. Tú pediste 175 USDC.');
+  });
+
+  it('tells a hired specialist there is nothing to accept, and that they can turn it down', () => {
+    const email = render(
+      { type: 'hired', contractId: 'c-1', jobTitle: 'Growth plan' },
+      'https://pocket.example',
+    );
+    expect(email.text).toContain('No tienes que aceptar nada');
+    expect(email.text).toContain('puedes rechazar el contrato antes del depósito');
+    expect(email.html).toContain('href="https://pocket.example/contracts/c-1"');
+  });
+
+  it('asks a hired specialist to open the contract when the escrow waits for their wallet', () => {
+    const waiting = render(
+      { type: 'hired', contractId: 'c-1', jobTitle: 'Growth plan', escrowPending: true },
+      'https://pocket.example',
+    );
+    const ready = render(
+      { type: 'hired', contractId: 'c-1', jobTitle: 'Growth plan' },
+      'https://pocket.example',
+    );
+    expect(waiting.text).toContain('Abre el contrato en Pocket');
+    expect(ready.text).not.toContain('Abre el contrato en Pocket');
+  });
+
+  it('asks a funded specialist to verify who they are, only when they still have to', () => {
+    const pending = render(
+      { type: 'escrow_funded', contractId: 'c-1', identityPending: true },
+      'https://pocket.example',
+    );
+    const done = render({ type: 'escrow_funded', contractId: 'c-1' }, 'https://pocket.example');
+    expect(pending.text).toContain('Antes de tu primera entrega, verifica tu identidad');
+    expect(done.text).not.toContain('verifica tu identidad');
   });
 
   it('escapes every HTML special character', () => {
