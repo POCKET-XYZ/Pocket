@@ -20,6 +20,11 @@ export class AuthController {
     private readonly challenges: WalletChallengeService,
   ) {}
 
+  // Signing in with a wallet challenge. The web no longer offers it: every
+  // wallet, the user's own included, signs in through Pollar (`pollar` below).
+  // It stays for scripts and tests that sign in with a keypair, and as a way in
+  // if Pollar is down.
+
   /** Step 1: get an unsigned transaction for the wallet to sign. */
   @Post('challenge')
   @HttpCode(200)

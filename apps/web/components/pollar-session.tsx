@@ -1,8 +1,19 @@
 'use client';
 
+import { Networks } from '@creit.tech/stellar-wallets-kit';
+import type { PollarClientConfig, WalletAdapter } from '@pollar/core';
 import { PollarProvider as PollarSdkProvider, usePollar } from '@pollar/react';
 import '@pollar/react/styles.css';
-import { createContext, useCallback, useContext, useEffect, useMemo } from 'react';
+import { stellarWalletsKitAdapters } from '@pollar/stellar-wallets-kit-adapter';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from 'react';
+import { KIT_REPLACES, walletRefusal } from '@/lib/wallet';
 
 /** How the wallet of a Pollar session is held. */
 export type PollarCustody = 'internal' | 'external' | 'smart';
@@ -21,7 +32,7 @@ export interface PollarSession {
   ready: boolean;
   address: string | null;
   custody: PollarCustody | null;
-  /** google, github, email, freighter-native... */
+  /** google, email... or, for a wallet the user holds, the kit wallet id (freighter, xbull...). */
   provider: string | null;
   /** Read at call time: the token is refreshed behind our back. */
   getAccessToken: () => string | null;
@@ -29,8 +40,9 @@ export interface PollarSession {
   openLogin: () => void;
   signOut: () => void;
   /**
-   * Sign a transaction with the Pollar wallet and return the signed XDR, ready
-   * for Pocket to broadcast through Trustless Work.
+   * Sign a transaction with the session's wallet and return the signed XDR,
+   * ready for Pocket to broadcast through Trustless Work. Pollar signs for a
+   * wallet it created; a wallet the user holds is asked to sign.
    */
   signXdr: (xdr: string) => Promise<string>;
   /** What the wallet holds, or null until it is loaded. */
@@ -61,8 +73,7 @@ const UNAVAILABLE: PollarSession = {
   balances: null,
   balancesLoading: false,
   refreshBalances: () => Promise.resolve(),
-  signXdr: () =>
-    Promise.reject(new Error('Pollar no está configurado en este entorno')),
+  signXdr: () => Promise.reject(new Error('Pollar no está configurado en este entorno')),
   openReceive: () => {},
   openHistory: () => {},
   openRamp: () => {},
@@ -71,21 +82,67 @@ const UNAVAILABLE: PollarSession = {
 const PollarSessionContext = createContext<PollarSession>(UNAVAILABLE);
 
 /**
- * Pollar's SDK, mounted once around the app. Without a publishable key the tree
- * renders untouched and Pocket only offers wallet sign-in, so a deployment
- * without Pollar keeps working.
+ * The same kit adapter under the type of the Pollar button it replaces. The
+ * adapter keeps its own id for the kit; only Pollar sees the new type.
+ */
+function underType(adapter: WalletAdapter, type: string): WalletAdapter {
+  return new Proxy(adapter, {
+    get(target, key) {
+      if (key === 'type') return type;
+      const value = Reflect.get(target, key, target) as unknown;
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+}
+
+/**
+ * The wallets people bring (Varial, xBull, Lobstr, Albedo...), offered under
+ * "Wallet" in Pollar's login window through Stellar Wallets Kit. Pollar has
+ * the wallet sign a SEP-10 challenge, so the address is proven, and uses the
+ * wallet as it is: nothing is created or activated for it. Every later
+ * signature is asked of the same wallet. The kit is a global singleton, so
+ * this runs in the browser only (on the server it returns no wallets).
+ */
+function ownWallets(): WalletAdapter[] {
+  return stellarWalletsKitAdapters({
+    network: NETWORK === 'mainnet' ? Networks.PUBLIC : Networks.TESTNET,
+    logLevel: 'warn',
+  }).map((adapter) => {
+    const replaces = KIT_REPLACES[String(adapter.type)];
+    return replaces ? underType(adapter, replaces) : adapter;
+  });
+}
+
+/**
+ * Pollar's SDK, mounted once around the app: the one way into Pocket, by
+ * email, Google or a wallet. Without a publishable key the tree renders
+ * untouched and nobody can sign in.
  */
 export function PollarSessionProvider({ children }: { children: React.ReactNode }) {
-  if (!PUBLISHABLE_KEY) return <>{children}</>;
+  // Built once: Pollar keeps one client per config object.
+  const [client] = useState<PollarClientConfig | null>(() =>
+    PUBLISHABLE_KEY
+      ? { apiKey: PUBLISHABLE_KEY, stellarNetwork: NETWORK, walletAdapters: ownWallets() }
+      : null,
+  );
+  if (!client) return <>{children}</>;
 
   return (
-    <PollarSdkProvider client={{ apiKey: PUBLISHABLE_KEY, stellarNetwork: NETWORK }}>
-      <PollarSessionBridge>{children}</PollarSessionBridge>
+    <PollarSdkProvider client={client}>
+      <PollarSessionBridge wallets={client.walletAdapters ?? []}>
+        {children}
+      </PollarSessionBridge>
     </PollarSdkProvider>
   );
 }
 
-function PollarSessionBridge({ children }: { children: React.ReactNode }) {
+function PollarSessionBridge({
+  wallets,
+  children,
+}: {
+  wallets: WalletAdapter[];
+  children: React.ReactNode;
+}) {
   const {
     wallet,
     verified,
@@ -129,6 +186,24 @@ function PollarSessionBridge({ children }: { children: React.ReactNode }) {
 
   const signXdr = useCallback(
     async (xdr: string) => {
+      // A wallet the user holds: Pollar's signTx would ask this same adapter,
+      // but it drops any refusal that is not an Error (the kit's are plain
+      // objects), so a cancel would read as a failure. Asked directly, the
+      // wallet's own words come through.
+      const own =
+        wallet?.custody === 'external'
+          ? wallets.find((adapter) => adapter.type === wallet.provider)
+          : undefined;
+      if (own?.signTransaction) {
+        try {
+          const { signedTxXdr } = await own.signTransaction(xdr, {
+            accountToSign: wallet!.address,
+          });
+          return signedTxXdr;
+        } catch (error) {
+          throw new Error(walletRefusal(messageOf(error)));
+        }
+      }
       // Sponsorship is turned down on purpose. With it, Pollar answers with the
       // signed transaction wrapped in a fee bump paid by the app, and Trustless
       // Work refuses a fee bump on its send endpoint with "Bad request". The
@@ -137,12 +212,14 @@ function PollarSessionBridge({ children }: { children: React.ReactNode }) {
       const outcome = await getClient().signTx(xdr, { skipSponsorship: true });
       if (outcome.status !== 'signed') {
         throw new Error(
-          outcome.message ?? outcome.details ?? 'Pollar no pudo firmar esta transacción',
+          outcome.message ??
+            (outcome.details ? walletRefusal(outcome.details) : undefined) ??
+            'Pollar no pudo firmar esta transacción',
         );
       }
       return outcome.signedXdr;
     },
-    [getClient],
+    [getClient, wallet, wallets],
   );
 
   const value = useMemo<PollarSession>(
@@ -190,8 +267,19 @@ function PollarSessionBridge({ children }: { children: React.ReactNode }) {
   );
 
   return (
-    <PollarSessionContext.Provider value={value}>{children}</PollarSessionContext.Provider>
+    <PollarSessionContext.Provider value={value}>
+      {children}
+    </PollarSessionContext.Provider>
   );
+}
+
+/** What a wallet said when it failed: an Error, or the plain { message } the kit throws. */
+function messageOf(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  if (typeof error === 'object' && error !== null && 'message' in error) {
+    return String((error as { message: unknown }).message);
+  }
+  return 'Tu wallet no pudo firmar esta transacción';
 }
 
 /** The Pollar session, safe to call anywhere: it reports itself unavailable. */

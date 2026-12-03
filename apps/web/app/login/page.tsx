@@ -1,7 +1,7 @@
 'use client';
 
 import type { SignUpRole } from '@pocket/shared';
-import { BriefcaseBusinessIcon, MailIcon, RocketIcon, WalletIcon } from 'lucide-react';
+import { BriefcaseBusinessIcon, LogInIcon, RocketIcon } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
@@ -10,7 +10,6 @@ import { PageHeader } from '@/components/page';
 import { NO_CONSENT, TermsConsent, consentGiven, type Consent } from '@/components/terms';
 import { Button } from '@/components/ui/button';
 import { errorMessage } from '@/lib/api';
-import { isWalletDismissed } from '@/lib/wallet';
 import { cn } from '@/lib/utils';
 import { LANDING_URL } from '@/lib/home';
 
@@ -39,9 +38,9 @@ export default function LoginPage() {
     status,
     user,
     pendingSignUp,
-    signIn,
     signInWithPollar,
     pollarAvailable,
+    pollarClosing,
     pollarError,
     chooseRole,
     cancelSignUp,
@@ -73,7 +72,7 @@ export default function LoginPage() {
     try {
       await action();
     } catch (error) {
-      if (!isWalletDismissed(error)) toast.error(errorMessage(error));
+      toast.error(errorMessage(error));
     } finally {
       setBusy(false);
     }
@@ -141,51 +140,32 @@ export default function LoginPage() {
       </p>
 
       {pollarAvailable ? (
-        <div className="mt-8 space-y-3 text-left">
-          <button
-            type="button"
-            onClick={signInWithPollar}
-            className="flex w-full items-start gap-4 rounded-2xl border-2 border-border bg-card p-5 text-left transition hover:border-celeste"
-          >
-            <MailIcon className="mt-1 size-6 shrink-0 text-navy" />
-            <span>
-              <span className="block font-heading text-lg font-bold text-navy">
-                Continuar con correo o Google
-              </span>
-              <span className="mt-1 block text-sm text-muted-foreground">
-                Recomendado si es tu primera vez con cripto. Obtienes una wallet de
-                Stellar lista para recibir USDC, sin instalar extensiones, sin frase
-                semilla y sin pagar comisiones de red.
-              </span>
-            </span>
-          </button>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => run(signIn)}
-            className="flex w-full items-start gap-4 rounded-2xl border-2 border-border bg-card p-5 text-left transition hover:border-celeste disabled:opacity-60"
-          >
-            <WalletIcon className="mt-1 size-6 shrink-0 text-navy" />
-            <span>
-              <span className="block font-heading text-lg font-bold text-navy">
-                {busy ? 'Esperando tu wallet...' : 'Conectar mi wallet de Stellar'}
-              </span>
-              <span className="mt-1 block text-sm text-muted-foreground">
-                Freighter, xBull, Lobstr, Albedo y otras. Firmas un mensaje para demostrar
-                que la wallet es tuya. No cuesta nada y no mueve fondos.
-              </span>
-            </span>
-          </button>
-        </div>
-      ) : (
-        <Button
-          size="lg"
-          className="mt-8 h-11 px-6"
-          disabled={busy}
-          onClick={() => run(signIn)}
+        <button
+          type="button"
+          onClick={signInWithPollar}
+          disabled={pollarClosing}
+          className="mt-8 flex w-full items-start gap-4 rounded-2xl border-2 border-border bg-card p-5 text-left transition hover:border-celeste disabled:opacity-60"
         >
-          {busy ? 'Esperando tu wallet...' : 'Conectar wallet'}
-        </Button>
+          <LogInIcon className="mt-1 size-6 shrink-0 text-navy" />
+          <span>
+            <span className="block font-heading text-lg font-bold text-navy">
+              {pollarClosing
+                ? 'Cerrando la sesión anterior...'
+                : 'Continuar con correo, Google o tu wallet'}
+            </span>
+            <span className="mt-1 block text-sm text-muted-foreground">
+              Si es tu primera vez con cripto, usa tu correo o Google: obtienes una wallet
+              de Stellar lista para recibir USDC, sin instalar extensiones ni guardar una
+              frase semilla. Si ya tienes Varial (antes Freighter), xBull, Lobstr, Albedo
+              u otra, elige Wallet y firma para demostrar que es tuya. No cuesta nada y no
+              mueve fondos.
+            </span>
+          </span>
+        </button>
+      ) : (
+        <p className="mt-8 text-sm text-muted-foreground">
+          El inicio de sesión no está disponible en este momento. Inténtalo más tarde.
+        </p>
       )}
 
       <p className="mt-8 text-sm text-muted-foreground">

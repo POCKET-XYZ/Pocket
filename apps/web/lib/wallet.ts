@@ -1,14 +1,27 @@
 'use client';
 
-import {
-  getSelectedWallet,
-  getWalletNetwork,
-  openAuthModal,
-  signTransaction,
-} from '@/components/tw-blocks/wallet-kit/wallet-kit';
+import { StellarWalletsKit } from '@creit.tech/stellar-wallets-kit';
 import { Keypair, TransactionBuilder } from '@stellar/stellar-sdk';
 import { api } from './api';
 import { NETWORK, type TxPurpose } from './tx-check';
+
+/**
+ * Pollar ships its own Freighter and Albedo buttons. The kit has both too
+ * (Freighter under its new name, Varial), so the kit's take their place under
+ * Pollar's types: each wallet shows once, with its icon, and every wallet
+ * signs the same way. Kit wallet id to the Pollar type it signs in under.
+ */
+export const KIT_REPLACES: Record<string, string> = {
+  varial: 'freighter-native',
+  albedo: 'albedo-native',
+};
+
+/** The kit wallet behind a Pollar wallet type. */
+function kitWalletId(pollarType: string): string {
+  return (
+    Object.keys(KIT_REPLACES).find((id) => KIT_REPLACES[id] === pollarType) ?? pollarType
+  );
+}
 
 const NETWORK_NAMES: Record<string, string> = {
   'Public Global Stellar Network ; September 2015': 'la red principal (Mainnet)',
@@ -20,15 +33,20 @@ function networkName(passphrase: string): string {
 }
 
 /**
- * Stop before asking for a signature the wallet would refuse, or sign for the
- * wrong network: say which network to switch to. Wallets that cannot report
- * their network are let through.
+ * Stop before asking a wallet the user holds for a signature it would refuse,
+ * or for one on the wrong network: say which network to switch to. `walletId`
+ * is the wallet type Pollar signed them in with. Wallets that cannot report
+ * their network (Lobstr, Rabet, xBull) are let through.
  */
-async function requireWalletNetwork(expected: string | undefined): Promise<void> {
-  if (!expected) return;
+export async function requireWalletNetwork(
+  walletId: string | null,
+  expected: string | undefined,
+): Promise<void> {
+  if (!expected || !walletId) return;
   let actual: string | undefined;
   try {
-    ({ networkPassphrase: actual } = await getWalletNetwork());
+    StellarWalletsKit.setWallet(kitWalletId(walletId));
+    ({ networkPassphrase: actual } = await StellarWalletsKit.getNetwork());
   } catch {
     return;
   }
@@ -39,29 +57,6 @@ async function requireWalletNetwork(expected: string | undefined): Promise<void>
   }
 }
 
-/** Open the wallet picker and return the chosen address and wallet name. */
-export async function connectWallet(): Promise<{ address: string; walletName: string }> {
-  const { address } = await openAuthModal();
-  const { productName } = await getSelectedWallet();
-  return { address, walletName: productName };
-}
-
-/** Sign a transaction XDR with the connected wallet. */
-export async function signXdr(
-  xdr: string,
-  address: string,
-  networkPassphrase?: string,
-): Promise<string> {
-  await requireWalletNetwork(networkPassphrase);
-  const signed = await signTransaction({
-    unsignedTransaction: xdr,
-    address,
-    networkPassphrase,
-  });
-  requireSignedBy(signed, address, networkPassphrase);
-  return signed;
-}
-
 const hex = (bytes: Uint8Array) =>
   Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
 
@@ -70,7 +65,11 @@ const hex = (bytes: Uint8Array) =>
  * the account signed in to Pocket, say so plainly instead of letting the
  * network refuse a signature from the wrong key.
  */
-function requireSignedBy(signedXdr: string, address: string, networkPassphrase?: string) {
+export function requireSignedBy(
+  signedXdr: string,
+  address: string,
+  networkPassphrase?: string,
+) {
   let hints: string[];
   try {
     // Without a passphrase from the API, read it on the network Pocket runs on.
@@ -85,6 +84,16 @@ function requireSignedBy(signedXdr: string, address: string, networkPassphrase?:
       `Tu wallet firmó con otra cuenta. Cámbiala a ${address.slice(0, 4)}...${address.slice(-4)}, la cuenta con la que iniciaste sesión, e inténtalo de nuevo.`,
     );
   }
+}
+
+/**
+ * What a wallet extension answers when the person turns the request down,
+ * in Spanish. Anything else is left as the wallet wrote it.
+ */
+export function walletRefusal(message: string): string {
+  return /reject|declin|denied|cancel/i.test(message)
+    ? 'Cancelaste la firma en tu wallet'
+    : message;
 }
 
 /** A transaction the API prepared for the user's wallet. */
@@ -130,9 +139,9 @@ export async function prepareSignSubmit<T>(
 }
 
 /**
- * True when the user closed the wallet picker instead of failing. Only that
- * exact rejection: the kit also uses code -1 for any wallet error without a
- * code of its own, and those must be shown.
+ * True when the user closed the kit's wallet picker instead of failing. Only
+ * that exact rejection: the kit also uses code -1 for any wallet error without
+ * a code of its own, and those must be shown.
  */
 export function isWalletDismissed(error: unknown): boolean {
   return (
@@ -141,4 +150,16 @@ export function isWalletDismissed(error: unknown): boolean {
     'message' in error &&
     (error as { message: unknown }).message === 'The user closed the modal.'
   );
+}
+
+/**
+ * Make the kit forget the wallet a user signed in with, on a shared computer.
+ * Pollar's logout drops its session but leaves the kit's choice behind.
+ */
+export async function forgetWallet(): Promise<void> {
+  try {
+    await StellarWalletsKit.disconnect();
+  } catch {
+    // No wallet was picked in this browser.
+  }
 }

@@ -2,7 +2,6 @@
 
 import {
   LEGAL_VERSION,
-  type ChallengeResponse,
   type LoginResponse,
   type SignUpRole,
   type User,
@@ -20,32 +19,29 @@ import {
 } from 'react';
 import { usePollarSession } from '@/components/pollar-session';
 import { ApiError, api, getToken, setToken, subscribeToken } from '@/lib/api';
-import { disconnectWalletKit } from '@/components/tw-blocks/wallet-kit/wallet-kit';
-import { checkLoginChallenge } from '@/lib/tx-check';
-import { connectWallet, signXdr } from '@/lib/wallet';
+import { forgetWallet } from '@/lib/wallet';
 
 /** `unreachable`: there is a session but the API cannot be asked about it. */
 type Status = 'loading' | 'signed-out' | 'signed-in' | 'unreachable';
 
 /**
- * The first sign-in of a new wallet, waiting for the user to pick a role. A
- * wallet sign-in keeps its signature so the wallet is not asked twice; a Pollar
- * sign-in only needs the session, which is already open.
+ * The first sign-in of a new wallet, waiting for the user to pick a role. It
+ * only needs the Pollar session, which is already open.
  */
-type PendingSignUp =
-  | { via: 'wallet'; stellarAddress: string; signedXdr: string }
-  | { via: 'pollar'; stellarAddress: string };
+interface PendingSignUp {
+  stellarAddress: string;
+}
 
 interface AuthContextValue {
   status: Status;
   user: User | null;
   pendingSignUp: PendingSignUp | null;
-  /** Connect a wallet and sign the login challenge. */
-  signIn: () => Promise<void>;
-  /** Open Pollar's login: social, email or a wallet, with no challenge to sign. */
+  /** Open Pollar's login: email, Google or a wallet the user holds. */
   signInWithPollar: () => void;
   /** Whether Pollar sign-in is available in this deployment. */
   pollarAvailable: boolean;
+  /** Pollar is still ending the previous session: a new login would be wiped by it. */
+  pollarClosing: boolean;
   /** What went wrong while turning a Pollar session into a Pocket one. */
   pollarError: unknown;
   /** Finish a first sign-in by choosing startup or specialist. */
@@ -66,6 +62,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   // A failure while picking up a Pollar session has no click to report to, so it
   // is kept here for the connect screen to show.
   const [pollarError, setPollarError] = useState<unknown>(null);
+  // Pollar ends a session with a round trip to its server, about a second.
+  // A login started meanwhile would be wiped when the old one finishes ending,
+  // so the address being closed is kept until Pollar lets go of it.
+  const [closing, setClosing] = useState<string | null>(null);
+  const pollarClosing = closing !== null && pollar.ready && pollar.address === closing;
+  // If Pollar never answers, the way in must not stay locked.
+  useEffect(() => {
+    if (!closing) return;
+    const timer = setTimeout(() => setClosing(null), 10_000);
+    return () => clearTimeout(timer);
+  }, [closing]);
   // The token lives in localStorage: undefined while rendering on the server.
   const token = useSyncExternalStore(subscribeToken, getToken, () => undefined);
 
@@ -128,31 +135,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [queryClient],
   );
 
-  const signIn = useCallback(async () => {
-    const { address } = await connectWallet();
-    const challenge = await api<ChallengeResponse>('/auth/challenge', {
-      method: 'POST',
-      body: { stellarAddress: address },
-    });
-    checkLoginChallenge(challenge.xdr, challenge.networkPassphrase, address);
-    const signedXdr = await signXdr(challenge.xdr, address, challenge.networkPassphrase);
-    try {
-      finishLogin(
-        await api<LoginResponse>('/auth/login', {
-          method: 'POST',
-          body: { stellarAddress: address, signedXdr },
-        }),
-      );
-    } catch (error) {
-      // A wallet Pocket has never seen: ask for the role, then resend the same signature.
-      if (error instanceof ApiError && error.code === 'ROLE_REQUIRED') {
-        setPendingSignUp({ via: 'wallet', stellarAddress: address, signedXdr });
-        return;
-      }
-      throw error;
-    }
-  }, [finishLogin]);
-
   /**
    * Turn the open Pollar session into a Pocket one. Pollar already proved who
    * the user is, so this only trades its token for Pocket's.
@@ -173,7 +155,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       } catch (error) {
         // An account Pocket has never seen: ask for the role and come back.
         if (error instanceof ApiError && error.code === 'ROLE_REQUIRED') {
-          setPendingSignUp({ via: 'pollar', stellarAddress: pollar.address });
+          setPendingSignUp({ stellarAddress: pollar.address });
           return;
         }
         throw error;
@@ -209,7 +191,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
    * use it instead of asking to log in again.
    */
   const signInWithPollar = useCallback(() => {
+    if (pollarClosing) return;
     if (!pollar.ready) {
+      setClosing(null);
       pollar.openLogin();
       return;
     }
@@ -218,38 +202,29 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       claimed.current = false;
       setPollarError(error);
     });
-  }, [pollar, loginWithPollar]);
+  }, [pollar, pollarClosing, loginWithPollar]);
+
+  /** End the Pollar session, and remember it is closing until it is gone. */
+  const closePollar = useCallback(() => {
+    if (!pollar.ready) return;
+    setClosing(pollar.address);
+    pollar.signOut();
+  }, [pollar]);
 
   const chooseRole = useCallback(
     async (role: SignUpRole) => {
       if (!pendingSignUp) return;
-      if (pendingSignUp.via === 'pollar') {
-        await loginWithPollar(role);
-        return;
-      }
-      const address = pendingSignUp.stellarAddress;
-      const login = (signedXdr: string) =>
-        api<LoginResponse>('/auth/login', {
-          method: 'POST',
-          body: { stellarAddress: address, signedXdr, role, acceptTerms: LEGAL_VERSION },
-        });
-      try {
-        finishLogin(await login(pendingSignUp.signedXdr));
-      } catch (error) {
-        if (!(error instanceof ApiError && error.status === 401)) throw error;
-        // The signature is only good for a few minutes and the role took
-        // longer: the wallet signs a fresh challenge once more.
-        const challenge = await api<ChallengeResponse>('/auth/challenge', {
-          method: 'POST',
-          body: { stellarAddress: address },
-        });
-        checkLoginChallenge(challenge.xdr, challenge.networkPassphrase, address);
-        finishLogin(
-          await login(await signXdr(challenge.xdr, address, challenge.networkPassphrase)),
+      if (!pollar.getAccessToken()) {
+        // The Pollar session ended while the role was being picked: say so
+        // instead of a button that does nothing.
+        setPendingSignUp(null);
+        throw new Error(
+          'Tu sesión se cerró antes de crear la cuenta. Vuelve a entrar e inténtalo de nuevo',
         );
       }
+      await loginWithPollar(role);
     },
-    [pendingSignUp, finishLogin, loginWithPollar],
+    [pendingSignUp, pollar, loginWithPollar],
   );
 
   const signOut = useCallback(() => {
@@ -261,11 +236,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setPollarError(null);
     // Stays claimed while Pollar is still signed in; see the effect above.
     claimed.current = pollar.ready;
-    if (pollar.ready) pollar.signOut();
-    // The wallet picked in the kit is forgotten too, on a shared computer.
-    void disconnectWalletKit().catch(() => undefined);
+    closePollar();
+    // The wallet a user holds is forgotten too, on a shared computer.
+    void forgetWallet();
     queryClient.clear();
-  }, [queryClient, pollar]);
+  }, [queryClient, pollar, closePollar]);
 
   const refreshUser = useCallback(async () => {
     await queryClient.invalidateQueries({ queryKey: ME });
@@ -276,14 +251,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       status,
       user: status === 'signed-in' ? (me.data ?? null) : null,
       pendingSignUp,
-      signIn,
       signInWithPollar,
       pollarAvailable: pollar.available,
+      pollarClosing,
       pollarError,
       chooseRole,
       cancelSignUp: () => {
         setPendingSignUp(null);
-        if (pollar.ready) pollar.signOut();
+        closePollar();
       },
       signOut,
       refreshUser,
@@ -292,9 +267,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       status,
       me.data,
       pendingSignUp,
-      signIn,
       signInWithPollar,
       pollar,
+      pollarClosing,
+      closePollar,
       pollarError,
       chooseRole,
       signOut,

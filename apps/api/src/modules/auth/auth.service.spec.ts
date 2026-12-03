@@ -383,13 +383,51 @@ describe('AuthService', () => {
       expect(wallets.activate).not.toHaveBeenCalled();
     });
 
-    it('does not let Pollar sign into an account that proved its wallet with a signature', async () => {
-      // The account was created with a wallet challenge and never used Pollar.
-      prisma.user.findFirst.mockResolvedValue(makeUser({ pollarUserId: null }));
+    it('moves an account made with a wallet challenge to Pollar when the same wallet signs in there', async () => {
+      // The account was created with Pocket's own wallet challenge.
+      const old = makeUser({ pollarUserId: null, walletCustody: 'external' });
+      prisma.user.findFirst.mockResolvedValue(old);
+      prisma.user.update.mockImplementation(({ data }: { data: Partial<User> }) =>
+        Promise.resolve(makeUser({ ...old, ...data })),
+      );
+      pollar.verifyToken.mockResolvedValue(
+        makeSession({ custody: 'external', provider: 'freighter', email: undefined }),
+      );
+
+      const result = await service.loginWithPollar({ accessToken: 'pollar-token' });
+
+      expect(prisma.user.update).toHaveBeenCalledWith({
+        where: { id: old.id },
+        data: expect.objectContaining({
+          pollarUserId: 'usr_pollar_1',
+          walletCustody: 'external',
+          walletProvider: 'freighter',
+        }),
+      });
+      expect(result.user.id).toBe(old.id);
+      expect(result.isNewUser).toBe(false);
+      expect(wallets.activate).not.toHaveBeenCalled();
+    });
+
+    it('does not let a wallet Pollar holds into an account made with a wallet challenge', async () => {
+      prisma.user.findFirst.mockResolvedValue(
+        makeUser({ pollarUserId: null, walletCustody: 'external' }),
+      );
       await expect(
         service.loginWithPollar({ accessToken: 'pollar-token' }),
-      ).rejects.toThrow('Inicia sesión directamente con la wallet');
+      ).rejects.toBeInstanceOf(ConflictException);
       expect(prisma.user.update).not.toHaveBeenCalled();
+    });
+
+    it('pays nothing to activate a new wallet the person brings', async () => {
+      prisma.user.findFirst.mockResolvedValue(null);
+      pollar.verifyToken.mockResolvedValue(
+        makeSession({ custody: 'external', provider: 'freighter', funded: false }),
+      );
+      await expect(
+        service.loginWithPollar({ accessToken: 'pollar-token' }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(wallets.activateAddress).not.toHaveBeenCalled();
     });
 
     it('does not let another Pollar user into an account', async () => {

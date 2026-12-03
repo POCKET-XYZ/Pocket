@@ -148,50 +148,6 @@ export function checkTransaction(
   }
 }
 
-/** What the API's login challenge writes, and nothing else may. */
-const CHALLENGE_DATA_NAME = 'Pocket auth';
-
-/**
- * Checks the login challenge before the wallet signs it. Users sign it
- * without thinking twice ("it's just the login"), so it must be impossible to
- * turn into anything that moves money: one data entry named for Pocket, on the
- * user's own account, with a sequence number no real account can use, so the
- * signed challenge can never be submitted to the network.
- */
-export function checkLoginChallenge(
-  unsignedXdr: string,
-  networkPassphrase: string | undefined,
-  signer: string,
-): void {
-  const refuse = (reason: string): never => {
-    throw new UnexpectedTransaction(reason);
-  };
-  if (networkPassphrase && networkPassphrase !== NETWORK) refuse('es para otra red');
-  let parsed: Transaction | FeeBumpTransaction;
-  try {
-    parsed = TransactionBuilder.fromXDR(unsignedXdr, NETWORK);
-  } catch {
-    return refuse('no se pudo leer el desafío de inicio de sesión');
-  }
-  if (parsed instanceof FeeBumpTransaction) {
-    return refuse('viene envuelta en otra transacción (fee bump)');
-  }
-  const tx = parsed;
-  if (tx.source !== signer) refuse('el desafío de inicio de sesión es para otra cuenta');
-  // Accounts start far above this, so it can never be the next sequence.
-  if (tx.sequence !== '1') {
-    refuse('el desafío de inicio de sesión se podría enviar a la red');
-  }
-  if (tx.operations.length !== 1) {
-    refuse('el desafío de inicio de sesión hace más de una cosa');
-  }
-  const [op] = tx.operations;
-  if (op.type !== 'manageData' || op.name !== CHALLENGE_DATA_NAME) {
-    refuse('el desafío de inicio de sesión no es un desafío de inicio de sesión');
-  }
-  if (op.source && op.source !== signer) refuse('actúa en nombre de otra cuenta');
-}
-
 /**
  * A transaction's memo as text: empty for none, null for a memo that is not
  * text (an id or hash), which never matches what the user typed.
@@ -212,10 +168,14 @@ function memoText(tx: Transaction): string | null {
 }
 
 /** The from, to and amount of an authorized token transfer. */
-function transferArgs(invocation: xdr.SorobanAuthorizedInvocation): [unknown, unknown, unknown] {
+function transferArgs(
+  invocation: xdr.SorobanAuthorizedInvocation,
+): [unknown, unknown, unknown] {
   const fn = field<xdr.SorobanAuthorizedFunction>(invocation, 'function');
   const call = field<xdr.InvokeContractArgs>(fn, 'contractFn');
-  const args = field<xdr.ScVal[]>(call, 'args').map((arg) => scValToNative(arg) as unknown);
+  const args = field<xdr.ScVal[]>(call, 'args').map(
+    (arg) => scValToNative(arg) as unknown,
+  );
   if (args.length !== 3) {
     throw new UnexpectedTransaction('autoriza un pago con un formato inesperado');
   }
