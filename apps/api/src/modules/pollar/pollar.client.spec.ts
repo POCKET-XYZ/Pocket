@@ -79,6 +79,25 @@ describe('PollarClient', () => {
     expect(session.custody).toBe('internal');
   });
 
+  it('reads a wallet the user holds from the type Pollar sends', async () => {
+    // What Pollar answers for a wallet login (Dec 2026): no custody field.
+    fetchMock.mockResolvedValue(
+      answer(200, {
+        success: true,
+        content: {
+          userId: 'usr_1',
+          network: 'testnet',
+          wallet: { type: 'external', address: ADDRESS, network: 'STELLAR' },
+          profile: null,
+          authProvider: 'wallet',
+        },
+      }),
+    );
+    const session = await new PollarClient(config()).verifyToken('token');
+    expect(session.custody).toBe('external');
+    expect(session.provider).toBe('wallet');
+  });
+
   it('turns an expired session into an unauthorized error', async () => {
     fetchMock.mockResolvedValue(answer(401, { code: 'SDK_AUTH_TOKEN_EXPIRED' }));
     await expect(new PollarClient(config()).verifyToken('token')).rejects.toBeInstanceOf(

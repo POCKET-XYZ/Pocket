@@ -42,6 +42,9 @@ interface VerifiedToken {
   wallet?: {
     publicKey?: string;
     address?: string;
+    /** How the wallet is held: internal, external or smart. Pollar sends it here today. */
+    type?: string;
+    /** The same, under the name Pollar used before. */
     custody?: string;
     status?: string;
     existsOnStellar?: boolean;
@@ -113,7 +116,7 @@ export class PollarClient {
     return {
       userId: content.userId,
       stellarAddress: address,
-      custody: custodyOf(content.wallet?.custody),
+      custody: custodyOf(content.wallet?.type ?? content.wallet?.custody),
       provider: content.authProvider,
       email: content.profile?.email,
       funded: content.wallet?.existsOnStellar ?? Boolean(content.wallet?.fundedAt),

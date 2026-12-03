@@ -114,20 +114,25 @@ export class AuthService {
         'Esta cuenta de Pollar ya está vinculada a otra wallet en Pocket',
       );
     }
-    if (existing && existing.pollarUserId !== session.userId) {
-      // An account that proved its wallet with a signature, or that belongs to
-      // another Pollar user. Pollar vouching for the address is not enough to
-      // take it over: otherwise a Pollar bug or breach would reach every
-      // Pocket account, including those that never used Pollar.
+    if (
+      existing &&
+      existing.pollarUserId !== session.userId &&
+      !sameOwnWallet(existing, session)
+    ) {
+      // An account of another Pollar user, or one whose wallet Pollar does not
+      // hold the proof for. Pollar vouching for the address alone is not enough
+      // to take it over: otherwise a Pollar bug or breach would reach accounts
+      // that never signed in through it.
       throw new ConflictException(
-        'Esta wallet ya tiene una cuenta en Pocket. Inicia sesión directamente con la wallet',
+        'Esta wallet ya tiene una cuenta en Pocket con otro inicio de sesión. Entra como lo hiciste la primera vez',
       );
     }
 
-    if (!existing && !session.funded) {
-      // The wallet gets its XLM as soon as Pollar confirms who the person is,
-      // before they even pick startup or specialist: by the time anything
-      // needs it, it is there. In the background, so signing in stays fast.
+    if (!existing && !session.funded && session.custody !== 'external') {
+      // A wallet Pollar created gets its XLM as soon as Pollar confirms who the
+      // person is, before they even pick startup or specialist: by the time
+      // anything needs it, it is there. In the background, so signing in stays
+      // fast. A wallet the person brings is theirs to fund: Pocket pays nothing.
       void this.wallets.activateAddress(session.stellarAddress);
     }
 
@@ -201,6 +206,23 @@ export class AuthService {
     };
     return this.jwt.signAsync(payload);
   }
+}
+
+/**
+ * A wallet the user holds, whose account was created with Pocket's own wallet
+ * challenge before Pollar handled wallets. Pollar had this same wallet sign a
+ * SEP-10 challenge, the proof Pocket's challenge asked for, so the account
+ * moves to Pollar with the same address, history and money.
+ */
+function sameOwnWallet(
+  existing: Pick<User, 'pollarUserId' | 'walletCustody'>,
+  session: PollarSession,
+): boolean {
+  return (
+    existing.pollarUserId === null &&
+    existing.walletCustody === 'external' &&
+    session.custody === 'external'
+  );
 }
 
 /**
