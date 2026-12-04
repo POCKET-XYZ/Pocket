@@ -10,7 +10,7 @@ Anthropic: the key lives only in the API.
 | Railway environment | Network | Console workspace | `ASSISTANT_ENABLED` |
 |---|---|---|---|
 | `production` | testnet | `pocket-testnet` | `true` |
-| `mainnet` | mainnet | `pocket-mainnet` | `false` until the new Privacy Policy is accepted |
+| `mainnet` | mainnet | `pocket-mainnet` | `true` |
 
 Changing the model means running the eval set first: another model can
 behave differently, and `pricing.ts` needs its price.
