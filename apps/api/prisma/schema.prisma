@@ -347,6 +347,9 @@ model Job {
   // When the startup last moved its dates after posting it. Null while they
   // are the posted ones.
   datesChangedAt   DateTime?       @map("dates_changed_at")
+  // When the startup last changed anything else of it after posting it: the
+  // scope, budget, milestones or KPIs. Null while it says what it said then.
+  editedAt         DateTime?       @map("edited_at")
   createdAt        DateTime        @default(now()) @map("created_at")
   updatedAt        DateTime        @updatedAt @map("updated_at")
 

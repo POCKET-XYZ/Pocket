@@ -65,25 +65,47 @@ export class JobsService {
   }
 
   /**
-   * Replace a draft with what the form sends now. Only drafts change: once a
-   * job is posted, specialists apply to what they read, and only its dates
-   * move (`changeDates`).
+   * Replace a job with what the form sends now: a draft, or a posted job that
+   * still takes applications. Once someone is hired the contract rules, so the
+   * job stays as it was. A posted job records the change, and specialists who
+   * applied before see that it is not the one they read.
    */
   async update(user: AuthUser, jobId: string, dto: UpdateJobDto): Promise<Job> {
-    const job = await this.ownedJob(user, jobId);
-    if (job.status !== 'draft') {
-      throw new BadRequestException(NOT_A_DRAFT_EDIT);
+    const job = await this.prisma.job.findUnique({
+      where: { id: jobId },
+      include: {
+        milestones: { orderBy: { position: 'asc' } },
+        kpis: { orderBy: { position: 'asc' } },
+      },
+    });
+    if (!job || job.startupId !== user.sub) {
+      throw new NotFoundException('No encontramos el trabajo');
+    }
+    if (job.status !== 'draft' && job.status !== 'open') {
+      throw new BadRequestException(NOT_EDITABLE);
     }
     assertJobFits(dto);
 
+    const posted = job.status === 'open';
+    const edited = posted && contentChanged(job, dto);
+    const datesMoved = posted && datesChanged(job, dto);
+    // The same posted job again changes nothing, and tells applicants nothing.
+    if (posted && !edited && !datesMoved) return job;
+
+    const now = new Date();
     return this.prisma.$transaction(async (tx) => {
-      // Only while still a draft: not under a publish sent at the same moment.
+      // Only while still as it was read: not under a publish or a hire sent at
+      // the same moment.
       const claimed = await tx.job.updateMany({
-        where: { id: jobId, status: 'draft' },
-        data: contentData(dto),
+        where: { id: jobId, status: job.status },
+        data: {
+          ...contentData(dto),
+          ...(edited ? { editedAt: now } : {}),
+          ...(datesMoved ? { datesChangedAt: now } : {}),
+        },
       });
       if (claimed.count !== 1) {
-        throw new BadRequestException(NOT_A_DRAFT_EDIT);
+        throw new BadRequestException(CHANGED_MEANWHILE);
       }
       await tx.jobMilestone.deleteMany({ where: { jobId } });
       await tx.jobKpi.deleteMany({ where: { jobId } });
@@ -392,8 +414,10 @@ function toListing({ startup, startupProfile, _count, ...job }: JobWithListing) 
   };
 }
 
-const NOT_A_DRAFT_EDIT =
-  'Solo se puede editar un borrador. De un trabajo publicado solo cambian las fechas.';
+const NOT_EDITABLE =
+  'Solo se puede editar un trabajo que sigue recibiendo postulaciones. Si ya contrataste a alguien, los cambios se hacen en el contrato.';
+const CHANGED_MEANWHILE =
+  'El trabajo cambió mientras lo editabas. Actualiza la página e inténtalo de nuevo';
 const NOT_OPEN_DATES =
   'Solo se pueden cambiar las fechas de un trabajo que sigue recibiendo postulaciones';
 const NOT_A_DRAFT_DELETE =
@@ -427,6 +451,80 @@ function milestonesData(dto: UpdateJobDto) {
 /** The cleaned KPIs, in place of the raw list from the form. */
 function kpisData(dto: UpdateJobDto) {
   return cleanKpis(dto.kpis).map((kpi, position) => ({ ...kpi, position }));
+}
+
+type JobWithPlan = Prisma.JobGetPayload<{ include: { milestones: true; kpis: true } }>;
+
+/** Whether the form changes anything of a posted job besides its dates. */
+function contentChanged(job: JobWithPlan, dto: UpdateJobDto): boolean {
+  const sent = {
+    ...contentData(dto),
+    milestones: milestonesData(dto),
+    kpis: kpisData(dto),
+  };
+  return contentKey(job) !== contentKey(sent);
+}
+
+/**
+ * Whether the form moves a date the posted job shows. With milestones added or
+ * removed, their dates are not compared: that is already a change of content.
+ */
+function datesChanged(job: JobWithPlan, dto: UpdateJobDto): boolean {
+  return (
+    isoDate(job.deadline) !== dto.deadline ||
+    (job.milestones.length === dto.milestones.length &&
+      job.milestones.some(
+        (milestone, index) =>
+          isoDate(milestone.dueDate) !== dto.milestones[index].dueDate,
+      ))
+  );
+}
+
+/** What a job says besides its dates, as stored or as the form sends it. */
+type JobContent = Omit<ReturnType<typeof contentData>, 'budget' | 'deadline'> & {
+  budget: Prisma.Decimal.Value;
+  milestones: {
+    title: string;
+    description: string;
+    acceptanceCriteria: string;
+    amount: Prisma.Decimal.Value;
+  }[];
+  kpis: {
+    name: string;
+    targetValue?: Prisma.Decimal.Value | null;
+    direction?: string | null;
+    target?: string | null;
+    unit?: string | null;
+  }[];
+};
+
+/** The content as one text, the same for the stored and the sent version of it. */
+function contentKey(job: JobContent): string {
+  const number = (value: Prisma.Decimal.Value) => new Prisma.Decimal(value).toString();
+  return JSON.stringify([
+    job.title,
+    job.description,
+    job.category,
+    job.deliverables,
+    number(job.budget),
+    job.revisionRounds,
+    job.channel,
+    job.contentLanguage,
+    job.startupProvides,
+    job.milestones.map((each) => [
+      each.title,
+      each.description,
+      each.acceptanceCriteria,
+      number(each.amount),
+    ]),
+    job.kpis.map((each) => [
+      each.name,
+      each.targetValue == null ? null : number(each.targetValue),
+      each.direction ?? null,
+      each.target ?? null,
+      each.unit ?? null,
+    ]),
+  ]);
 }
 
 /** Today's date in UTC as YYYY-MM-DD, comparable with a deadline string. */

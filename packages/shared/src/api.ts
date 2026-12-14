@@ -499,6 +499,8 @@ export interface Job {
   publishedAt: IsoDate | null;
   /** When the startup last moved its dates after posting it. Null while they are the posted ones. */
   datesChangedAt: IsoDate | null;
+  /** When the startup last changed anything else of it after posting it. Null while it says what it said then. */
+  editedAt: IsoDate | null;
   createdAt: IsoDate;
   updatedAt: IsoDate;
 }
@@ -668,7 +670,14 @@ export interface SpecialistDashboard extends DashboardCounts {
 export interface MyApplication extends Application {
   job: Pick<
     Job,
-    'id' | 'title' | 'category' | 'budget' | 'deadline' | 'status' | 'datesChangedAt'
+    | 'id'
+    | 'title'
+    | 'category'
+    | 'budget'
+    | 'deadline'
+    | 'status'
+    | 'datesChangedAt'
+    | 'editedAt'
   >;
 }
 

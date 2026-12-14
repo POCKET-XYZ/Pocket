@@ -210,5 +210,5 @@ export class CreateJobDto {
   draft?: boolean;
 }
 
-/** PUT /jobs/:id: everything a draft holds, replaced at once. */
+/** PUT /jobs/:id: everything the job holds, replaced at once. */
 export class UpdateJobDto extends OmitType(CreateJobDto, ['draft'] as const) {}

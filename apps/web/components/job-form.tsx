@@ -63,8 +63,11 @@ const EMPTY: MilestoneDraft = {
   dueDate: '',
 };
 
-/** What the startup chose to do with the form: post it now, or keep it as a draft. */
-type Intent = 'publish' | 'draft';
+/**
+ * What the startup chose to do with the form: post it now, keep it as a draft,
+ * or change a job that is already posted.
+ */
+type Intent = 'publish' | 'draft' | 'edit';
 
 /**
  * What happened to it: posted, kept as a draft, or kept as a draft until the
@@ -94,19 +97,21 @@ function kpiInputsOf(kpis: JobKpi[]): JobKpiInput[] {
  * milestone says what has to be delivered and what it has to meet to be
  * approved, so a specialist knows what unlocks each payment before applying.
  *
- * Without `draft` it posts a new job or saves it as a draft. With `draft` it
- * edits that draft, and can post it in the same step.
+ * Without `job` it posts a new job or saves it as a draft. With a draft it
+ * edits that draft, and can post it in the same step. With a posted job it
+ * changes what experts read from then on.
  */
-export function JobForm({ draft }: { draft?: JobListing }) {
+export function JobForm({ job }: { job?: JobListing }) {
+  const posted = job !== undefined && job.status !== 'draft';
   const router = useRouter();
   const queryClient = useQueryClient();
   const { user } = useAuth();
   // Publishing takes the identity check: until then, "publish" keeps a draft.
   const mustVerify = Boolean(user) && user?.verificationStatus !== 'approved';
-  const [budget, setBudget] = useState(draft ? String(Number(draft.budget)) : '');
+  const [budget, setBudget] = useState(job ? String(Number(job.budget)) : '');
   const [milestones, setMilestones] = useState<MilestoneDraft[]>(
-    draft && draft.milestones.length > 0
-      ? draft.milestones.map((milestone) => ({
+    job && job.milestones.length > 0
+      ? job.milestones.map((milestone) => ({
           title: milestone.title,
           description: milestone.description,
           acceptanceCriteria: milestone.acceptanceCriteria ?? '',
@@ -116,7 +121,7 @@ export function JobForm({ draft }: { draft?: JobListing }) {
       : [{ ...EMPTY }],
   );
   const [kpis, setKpis] = useState<KpiDraft[]>(
-    draft ? kpiDrafts(kpiInputsOf(draft.kpis)) : [],
+    job ? kpiDrafts(kpiInputsOf(job.kpis)) : [],
   );
   const [reportTemplate, setReportTemplate] = useState<File | null>(null);
   const [intent, setIntent] = useState<Intent>('publish');
@@ -137,20 +142,20 @@ export function JobForm({ draft }: { draft?: JobListing }) {
       saved: SavedForOutcome;
     }): Promise<{ id: string; intent: Outcome }> => {
       const outcome: Outcome = intent === 'publish' && mustVerify ? 'verify' : intent;
-      if (draft) {
-        await api<Job>(`/jobs/${draft.id}`, { method: 'PUT', body });
+      if (job) {
+        await api<Job>(`/jobs/${job.id}`, { method: 'PUT', body });
         if (outcome === 'publish') {
-          await api<Job>(`/jobs/${draft.id}/publish`, { method: 'POST' });
+          await api<Job>(`/jobs/${job.id}/publish`, { method: 'POST' });
         }
-        return { id: draft.id, intent: outcome };
+        return { id: job.id, intent: outcome };
       }
-      const job = await api<Job>('/jobs', {
+      const created = await api<Job>('/jobs', {
         method: 'POST',
         body: { ...body, ...(outcome !== 'publish' ? { draft: true } : {}) },
       });
       if (reportTemplate) {
         try {
-          await uploadReportTemplate(job.id, reportTemplate);
+          await uploadReportTemplate(created.id, reportTemplate);
         } catch (error) {
           // The job itself is saved; only the file is missing.
           toast.error(
@@ -158,7 +163,7 @@ export function JobForm({ draft }: { draft?: JobListing }) {
           );
         }
       }
-      return { id: job.id, intent: outcome };
+      return { id: created.id, intent: outcome };
     },
     onSuccess: async ({ id, intent }, { saved }) => {
       reportAssistantOutcome(tracking.current, saved, id);
@@ -174,7 +179,7 @@ export function JobForm({ draft }: { draft?: JobListing }) {
       toast.success(
         intent === 'publish'
           ? 'Trabajo publicado'
-          : draft
+          : job
             ? 'Cambios guardados'
             : 'Borrador guardado. Solo tú lo ves hasta que lo publiques.',
       );
@@ -184,7 +189,7 @@ export function JobForm({ draft }: { draft?: JobListing }) {
     },
     onError: async (error) => {
       // An edit that saved but could not be posted still changed the draft.
-      if (draft) await queryClient.invalidateQueries({ queryKey: ['jobs', draft.id] });
+      if (job) await queryClient.invalidateQueries({ queryKey: ['jobs', job.id] });
       if (error instanceof ApiError && error.message.includes('perfil')) {
         toast.error(error.message, {
           action: { label: 'Completar perfil', onClick: () => router.push('/profile') },
@@ -218,9 +223,11 @@ export function JobForm({ draft }: { draft?: JobListing }) {
   function onSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     // The button pressed decides; Enter in a field posts, like the first button.
+    // A posted job has only one: save the changes.
     const submitter = (event.nativeEvent as SubmitEvent).submitter;
-    const chosen: Intent =
-      submitter instanceof HTMLButtonElement && submitter.value === 'draft'
+    const chosen: Intent = posted
+      ? 'edit'
+      : submitter instanceof HTMLButtonElement && submitter.value === 'draft'
         ? 'draft'
         : 'publish';
     setIntent(chosen);
@@ -345,13 +352,16 @@ export function JobForm({ draft }: { draft?: JobListing }) {
 
   return (
     <div className="space-y-6">
-      <JobDraftAssistant
-        bridge={bridge}
-        jobId={draft?.id}
-        onTracking={(next) => {
-          tracking.current = next;
-        }}
-      />
+      {/* It proposes a whole draft, so not over a job experts already read. */}
+      {posted ? null : (
+        <JobDraftAssistant
+          bridge={bridge}
+          jobId={job?.id}
+          onTracking={(next) => {
+            tracking.current = next;
+          }}
+        />
+      )}
       <Card>
         <CardContent className="pt-6">
           <form ref={formRef} onSubmit={onSubmit} className="space-y-4">
@@ -367,7 +377,7 @@ export function JobForm({ draft }: { draft?: JobListing }) {
                 required
                 minLength={10}
                 maxLength={120}
-                defaultValue={draft?.title}
+                defaultValue={job?.title}
               />
             </Field>
             <Field label="Categoría" htmlFor="category" required>
@@ -375,7 +385,7 @@ export function JobForm({ draft }: { draft?: JobListing }) {
                 id="category"
                 name="category"
                 required
-                defaultValue={draft?.category ?? ''}
+                defaultValue={job?.category ?? ''}
                 className="h-9 w-full rounded-lg border border-input bg-background px-3 text-sm"
               >
                 <option value="" disabled>
@@ -401,7 +411,7 @@ export function JobForm({ draft }: { draft?: JobListing }) {
                 minLength={50}
                 maxLength={5000}
                 rows={6}
-                defaultValue={draft?.description}
+                defaultValue={job?.description}
                 placeholder={
                   'Objetivo: qué tiene que lograr este trabajo.\nPúblico: a quién le habla.\nEspecificaciones: duración, formato, subtítulos, estilo.\nReferencias: enlaces que te gusten.\n¿El experto solo entrega o también publica?'
                 }
@@ -420,7 +430,7 @@ export function JobForm({ draft }: { draft?: JobListing }) {
                 minLength={10}
                 maxLength={2000}
                 rows={3}
-                defaultValue={draft?.deliverables}
+                defaultValue={job?.deliverables}
               />
             </Field>
 
@@ -445,7 +455,7 @@ export function JobForm({ draft }: { draft?: JobListing }) {
                   type="date"
                   required
                   min={todayIso()}
-                  defaultValue={draft?.deadline.slice(0, 10)}
+                  defaultValue={job?.deadline.slice(0, 10)}
                 />
               </Field>
             </div>
@@ -462,7 +472,7 @@ export function JobForm({ draft }: { draft?: JobListing }) {
                   type="number"
                   min={0}
                   max={10}
-                  defaultValue={draft?.revisionRounds ?? 1}
+                  defaultValue={job?.revisionRounds ?? 1}
                 />
               </Field>
               <Field label="Canal" htmlFor="channel" hint="Dónde se publica o se usa.">
@@ -471,7 +481,7 @@ export function JobForm({ draft }: { draft?: JobListing }) {
                   name="channel"
                   maxLength={120}
                   placeholder="TikTok y Reels"
-                  defaultValue={draft?.channel ?? undefined}
+                  defaultValue={job?.channel ?? undefined}
                 />
               </Field>
               <Field label="Idioma del contenido" htmlFor="contentLanguage">
@@ -480,7 +490,7 @@ export function JobForm({ draft }: { draft?: JobListing }) {
                   name="contentLanguage"
                   maxLength={60}
                   placeholder="Español"
-                  defaultValue={draft?.contentLanguage ?? undefined}
+                  defaultValue={job?.contentLanguage ?? undefined}
                 />
               </Field>
             </div>
@@ -495,7 +505,7 @@ export function JobForm({ draft }: { draft?: JobListing }) {
                 name="startupProvides"
                 maxLength={2000}
                 rows={2}
-                defaultValue={draft?.startupProvides ?? undefined}
+                defaultValue={job?.startupProvides ?? undefined}
               />
             </Field>
 
@@ -652,9 +662,9 @@ export function JobForm({ draft }: { draft?: JobListing }) {
                   pueden descargarlo junto con el brief.
                 </p>
               </div>
-              {draft ? (
+              {job ? (
                 // Saved on its own, right away, like on the job's page.
-                <ReportTemplateManager jobId={draft.id} template={draft.reportTemplate} />
+                <ReportTemplateManager jobId={job.id} template={job.reportTemplate} />
               ) : (
                 <Field
                   label="Archivo"
@@ -671,38 +681,48 @@ export function JobForm({ draft }: { draft?: JobListing }) {
               )}
             </section>
 
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-              <Button type="submit" size="lg" value="publish" disabled={busy}>
-                {busy && intent === 'publish'
-                  ? mustVerify
+            {posted ? (
+              <Button type="submit" size="lg" disabled={busy}>
+                {busy ? 'Guardando...' : 'Guardar cambios'}
+              </Button>
+            ) : (
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+                <Button type="submit" size="lg" value="publish" disabled={busy}>
+                  {busy && intent === 'publish'
+                    ? mustVerify
+                      ? 'Guardando...'
+                      : 'Publicando...'
+                    : mustVerify
+                      ? 'Verificar identidad y publicar'
+                      : job
+                        ? 'Guardar y publicar'
+                        : 'Publicar trabajo'}
+                </Button>
+                <Button
+                  type="submit"
+                  size="lg"
+                  variant="outline"
+                  value="draft"
+                  disabled={busy}
+                >
+                  {busy && intent === 'draft'
                     ? 'Guardando...'
-                    : 'Publicando...'
-                  : mustVerify
-                    ? 'Verificar identidad y publicar'
-                    : draft
-                      ? 'Guardar y publicar'
-                      : 'Publicar trabajo'}
-              </Button>
-              <Button
-                type="submit"
-                size="lg"
-                variant="outline"
-                value="draft"
-                disabled={busy}
-              >
-                {busy && intent === 'draft'
-                  ? 'Guardando...'
-                  : draft
-                    ? 'Guardar cambios'
-                    : 'Guardar borrador'}
-              </Button>
-            </div>
+                    : job
+                      ? 'Guardar cambios'
+                      : 'Guardar borrador'}
+                </Button>
+              </div>
+            )}
             <p className="text-sm text-muted-foreground">
-              {mustVerify
-                ? `${IDENTITY_FOR_JOB} Tu trabajo queda guardado como borrador mientras tanto.`
-                : draft
-                  ? 'Mientras sea borrador, solo tú lo ves. Los expertos lo ven cuando lo publicas.'
-                  : 'Un borrador queda guardado en Mis publicaciones y solo tú lo ves hasta que lo publiques.'}
+              {posted
+                ? job.applicationCount > 0
+                  ? 'Los expertos ven los cambios apenas guardas. Quienes ya se postularon verán un aviso de que cambiaste el trabajo.'
+                  : 'Los expertos ven los cambios apenas guardas.'
+                : mustVerify
+                  ? `${IDENTITY_FOR_JOB} Tu trabajo queda guardado como borrador mientras tanto.`
+                  : job
+                    ? 'Mientras sea borrador, solo tú lo ves. Los expertos lo ven cuando lo publicas.'
+                    : 'Un borrador queda guardado en Mis publicaciones y solo tú lo ves hasta que lo publiques.'}
             </p>
           </form>
         </CardContent>

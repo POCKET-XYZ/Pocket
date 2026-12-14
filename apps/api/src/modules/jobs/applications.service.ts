@@ -129,6 +129,8 @@ export class ApplicationsService {
             status: true,
             // An application sent before this date was sent to other dates.
             datesChangedAt: true,
+            // And one sent before this date, to another version of the job.
+            editedAt: true,
           },
         },
         contract: { select: { id: true, status: true } },

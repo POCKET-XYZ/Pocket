@@ -12,7 +12,6 @@ import { StatusBadge } from '@/components/status-badge';
 import { UsdcStatus } from '@/components/usdc-status';
 import { Button } from '@/components/ui/button';
 import { useConfirm } from '@/components/confirm-dialog';
-import { datesMovedSince } from '@/components/job-dates';
 import {
   Table,
   TableBody,
@@ -23,12 +22,26 @@ import {
 } from '@/components/ui/table';
 import { api, errorMessage } from '@/lib/api';
 import { dateTime, usdc } from '@/lib/format';
+import { changedSince } from '@/lib/job-changes';
 
 export default function ApplicationsPage() {
   return (
     <RequireAuth roles={['specialist']}>
       {(user) => <Applications user={user} />}
     </RequireAuth>
+  );
+}
+
+/** Says the company changed the job after this application, so it is read again. */
+function ChangedMark({ application }: { application: MyApplication }) {
+  const changed = changedSince(application, application.job);
+  if (!changed) return null;
+  return (
+    <span className="mt-1 block w-fit rounded-full bg-warning/30 px-2 py-0.5 text-xs font-medium text-navy">
+      {changed === 'content'
+        ? 'La empresa cambió el trabajo'
+        : 'La empresa cambió las fechas'}
+    </span>
   );
 }
 
@@ -103,11 +116,7 @@ function Applications({ user }: { user: User }) {
                     >
                       {application.job.title}
                     </Link>
-                    {datesMovedSince(application, application.job) ? (
-                      <span className="mt-1 block w-fit rounded-full bg-warning/30 px-2 py-0.5 text-xs font-medium text-navy">
-                        La empresa cambió las fechas
-                      </span>
-                    ) : null}
+                    <ChangedMark application={application} />
                   </TableCell>
                   <TableCell>{usdc(application.price)}</TableCell>
                   <TableCell>{dateTime(application.createdAt)}</TableCell>
