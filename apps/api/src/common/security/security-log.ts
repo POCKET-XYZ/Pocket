@@ -13,6 +13,7 @@ export type SecurityEventName =
   | 'funding_wallet_low'
   | 'pollar_wallet_needs_xlm'
   | 'platform_usdc_trustline_missing'
+  | 'escrow_code_rent_low'
   | 'migrated_account_claimed'
   | 'account_deleted'
   | 'role_added'
