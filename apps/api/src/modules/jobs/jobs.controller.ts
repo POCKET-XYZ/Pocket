@@ -76,7 +76,7 @@ export class JobsController {
     return this.jobs.detail(id, user);
   }
 
-  /** Replace a draft. Of a posted job, only the dates change (below). */
+  /** Replace a draft, or a posted job that still takes applications. */
   @ApiBearerAuth()
   @Roles('startup')
   @ActiveAccount()

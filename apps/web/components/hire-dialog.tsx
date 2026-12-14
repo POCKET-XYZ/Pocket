@@ -29,6 +29,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { api, errorMessage } from '@/lib/api';
 import { todayIso, usdc } from '@/lib/format';
 import { fromUnits, toUnits } from '@/lib/usdc';
+import { useEditLink } from '@/lib/use-edit-link';
 import { cn } from '@/lib/utils';
 
 interface MilestoneDraft {
@@ -279,7 +280,7 @@ function TermsDialog({
   pendingLabel: string;
   send: (body: Required<TermsBody>, counteroffer: boolean) => Promise<void>;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useEditLink();
   const [initial] = useState(start);
   const [price, setPrice] = useState(initial.price);
   const [milestones, setMilestones] = useState<MilestoneDraft[]>(initial.milestones);

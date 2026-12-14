@@ -2,11 +2,13 @@
 
 import {
   isAccountActive,
+  type ContractSummary,
   type JobListing,
   type MyApplication,
   type User,
 } from '@pocket/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { PencilIcon } from 'lucide-react';
 import Link from 'next/link';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { useState } from 'react';
@@ -21,6 +23,7 @@ import { useAuth } from '@/components/auth-provider';
 import { FeeBreakdown } from '@/components/contract/fee-breakdown';
 import { Avatar } from '@/components/avatar';
 import { KpiList } from '@/components/contract/kpi-report';
+import { canEditContract } from '@/components/contract/milestone-changes';
 import {
   ReportTemplateButton,
   ReportTemplateManager,
@@ -43,7 +46,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { api, errorMessage } from '@/lib/api';
 import { useMyProfile } from '@/lib/use-my-profile';
 import { CATEGORY_LABELS, date, day, isoInDays, usdc } from '@/lib/format';
-import { ChangeDatesButton, datesMovedSince, hasPastDates } from '@/components/job-dates';
+import { ChangeDatesButton, hasPastDates } from '@/components/job-dates';
 import { UrlInput } from '@/components/url-input';
 import { useEnsureUsdc } from '@/components/usdc-status';
 import {
@@ -51,7 +54,9 @@ import {
   SharePostedJobDialog,
   ShareJobButtons,
 } from '@/components/share-job';
+import { changedSince } from '@/lib/job-changes';
 import { shareTarget } from '@/lib/job-share';
+import { editContractPath } from '@/lib/use-edit-link';
 
 export default function JobPage() {
   const { id } = useParams<{ id: string }>();
@@ -123,6 +128,11 @@ export default function JobPage() {
               <Detail label="Categoría">{CATEGORY_LABELS[data.category]}</Detail>
               <Detail label="Estado">
                 <StatusBadge status={data.status} />
+                {data.editedAt ? (
+                  <span className="mt-1 block text-xs font-normal text-muted-foreground">
+                    Editado el {day(data.editedAt)}
+                  </span>
+                ) : null}
               </Detail>
             </dl>
             <section>
@@ -315,6 +325,7 @@ function ApplyCard({ job, user }: { job: JobListing; user: User }) {
   }
 
   if (existing) {
+    const changed = changedSince(existing, job);
     return (
       <Card>
         <CardHeader>
@@ -325,7 +336,17 @@ function ApplyCard({ job, user }: { job: JobListing; user: User }) {
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">
-          {datesMovedSince(existing, job) ? (
+          {changed === 'content' ? (
+            <Alert className="border-warning bg-warning/20">
+              <AlertTitle>La empresa cambió este trabajo</AlertTitle>
+              <AlertDescription>
+                Lo hizo el {day(job.editedAt)}, después de tu postulación. Revisa el
+                alcance, el plan de pagos y las fechas. Si ya no te interesa, puedes
+                retirar tu postulación.
+              </AlertDescription>
+            </Alert>
+          ) : null}
+          {changed === 'dates' ? (
             <Alert className="border-warning bg-warning/20">
               <AlertTitle>La empresa cambió las fechas</AlertTitle>
               <AlertDescription>
@@ -566,7 +587,7 @@ function DraftCard({ job, verified }: { job: JobListing; verified: boolean }) {
         <CardTitle>Tu borrador</CardTitle>
         <CardDescription>
           Revisa el alcance, el plan de pagos y las fechas. Cuando lo publiques, los
-          expertos lo verán en Trabajos y solo podrás cambiar sus fechas.
+          expertos lo verán en Trabajos. Puedes editarlo hasta que contrates a alguien.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-2">
@@ -578,7 +599,7 @@ function DraftCard({ job, verified }: { job: JobListing; verified: boolean }) {
               const confirmed = await confirm({
                 title: '¿Publicar este trabajo?',
                 description:
-                  'Los expertos lo verán en Trabajos y podrán postularse. Después solo podrás cambiar sus fechas.',
+                  'Los expertos lo verán en Trabajos y podrán postularse. Puedes editarlo hasta que contrates a alguien.',
                 confirmText: 'Publicar',
               });
               if (confirmed) publish.mutate();
@@ -625,6 +646,44 @@ function DraftCard({ job, verified }: { job: JobListing; verified: boolean }) {
   );
 }
 
+/**
+ * With someone hired the job no longer changes: its contract does. Leads there
+ * with the edit dialog open, or to the contract when nothing is left to edit.
+ */
+function HiredCardPart({ jobId }: { jobId: string }) {
+  const contracts = useQuery({
+    queryKey: ['contracts', 'mine'],
+    queryFn: () => api<ContractSummary[]>('/contracts/mine'),
+  });
+  const contract = contracts.data?.find(
+    (each) => each.job.id === jobId && each.status !== 'cancelled',
+  );
+  if (contracts.isLoading) return null;
+  const editable = contract !== undefined && canEditContract(contract);
+
+  return (
+    <div className="space-y-2 border-t border-border pt-3">
+      <p className="text-sm text-muted-foreground">
+        {contract && !editable
+          ? 'Ya contrataste a alguien y no queda nada por editar.'
+          : 'Ya contrataste a alguien: lo que quieras cambiar se edita en el contrato.'}
+      </p>
+      <Button asChild variant="outline" className="w-full">
+        {!contract ? (
+          <Link href="/contracts">Mis contratos</Link>
+        ) : editable ? (
+          <Link href={editContractPath(contract.id)}>
+            <PencilIcon aria-hidden />
+            Editar contrato
+          </Link>
+        ) : (
+          <Link href={`/contracts/${contract.id}`}>Ver contrato</Link>
+        )}
+      </Button>
+    </div>
+  );
+}
+
 function OwnerCard({ job }: { job: JobListing }) {
   const queryClient = useQueryClient();
   const confirm = useConfirm();
@@ -662,8 +721,17 @@ function OwnerCard({ job }: { job: JobListing }) {
                 </AlertDescription>
               </Alert>
             ) : null}
+            <Button asChild variant="outline" className="w-full">
+              <Link href={`/jobs/${job.id}/edit`}>
+                <PencilIcon aria-hidden />
+                Editar trabajo
+              </Link>
+            </Button>
             <ChangeDatesButton job={job} />
           </div>
+        ) : null}
+        {job.status === 'in_progress' ? (
+          <HiredCardPart jobId={job.id} />
         ) : null}
         {job.status === 'open' ? (
           <div className="space-y-2 border-t border-border pt-3">

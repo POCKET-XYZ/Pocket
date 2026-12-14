@@ -14,6 +14,7 @@ Only approved accounts take part, and both sides need a filled-in profile first:
 | `deliverables` | Yes      | What the startup expects to receive, 10 to 2000 characters. |
 | `budget`       | Yes      | In USDC, up to 7 decimals.                                  |
 | `deadline`     | Yes      | Calendar date as `YYYY-MM-DD`. Today or later, in UTC.      |
+| `milestones`   | Yes      | 1 to 5, of 1 USDC or more each. They add up to the budget.  |
 
 A job goes through these states:
 
@@ -29,7 +30,13 @@ A job goes through these states:
 
 A startup can save a job as a draft (`draft: true` on `POST /jobs`) and post it later. A draft is checked like a job when it is saved, so it is always complete. For anyone but its startup and managers it does not exist: `GET /jobs/:id`, applying and downloading its report template all answer 404, and it is never on the board.
 
-While it is a draft, `PUT /jobs/:id` replaces all of it, milestones and KPIs included; once posted, a job no longer changes. Posting checks the dates again, since a draft can wait: a deadline or a milestone due date that has passed must be changed first. `publishedAt` records when the job reached the board and is `null` on a draft. A draft can be deleted; a posted job is closed instead. Deleting an account deletes its drafts.
+`PUT /jobs/:id` replaces all of it, milestones and KPIs included. Posting checks the dates again, since a draft can wait: a deadline or a milestone due date that has passed must be changed first. `publishedAt` records when the job reached the board and is `null` on a draft. A draft can be deleted; a posted job is closed instead. Deleting an account deletes its drafts.
+
+### Changing a posted job
+
+While a job is `open`, its startup can still change it: all of it with `PUT /jobs/:id`, checked like a new job, or only its dates with `PUT /jobs/:id/dates`. Once someone is hired the job no longer changes: the contract rules, and its terms change there.
+
+Changes are dated, so a specialist who applied before one sees that the job is not the one they read, on the job and in their applications. No email is sent. `editedAt` is when anything besides the dates last changed, and `datesChangedAt` when a date last did. Saving a job as it already was changes neither.
 
 ## Application
 
@@ -50,7 +57,8 @@ A specialist applies once per job, with a proposal (50 to 5000 characters), a pr
 | `GET /jobs`                       | Public               | Board of open jobs. Filters: `category`, `search`, `limit`, `offset`.   |
 | `GET /jobs/mine`                  | Startups             | The startup's jobs in every state, drafts included.                     |
 | `GET /jobs/:id`                   | Public               | Detail of a job. A draft only for its startup and managers.             |
-| `PUT /jobs/:id`                   | Approved startups    | Replaces a draft the startup owns.                                      |
+| `PUT /jobs/:id`                   | Approved startups    | Replaces a draft or an open job the startup owns.                       |
+| `PUT /jobs/:id/dates`             | Approved startups    | Moves the deadline and milestone dates of an open job.                  |
 | `POST /jobs/:id/publish`          | Approved startups    | Posts a draft the startup owns.                                         |
 | `DELETE /jobs/:id`                | Startups             | Deletes a draft the startup owns.                                       |
 | `POST /jobs/:id/close`            | Approved startups    | Closes an open job the startup owns.                                    |

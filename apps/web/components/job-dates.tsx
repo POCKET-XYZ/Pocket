@@ -1,6 +1,6 @@
 'use client';
 
-import type { Application, Job, JobDatesInput, JobListing } from '@pocket/shared';
+import type { Job, JobDatesInput, JobListing } from '@pocket/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { CalendarClock } from 'lucide-react';
 import { useState } from 'react';
@@ -25,21 +25,6 @@ export function hasPastDates(job: Pick<Job, 'deadline' | 'milestones'>): boolean
   return (
     job.deadline.slice(0, 10) < today ||
     job.milestones.some((milestone) => milestone.dueDate.slice(0, 10) < today)
-  );
-}
-
-/**
- * Whether the startup moved the job's dates after this application was sent,
- * while it still waits for an answer.
- */
-export function datesMovedSince(
-  application: Pick<Application, 'status' | 'createdAt'>,
-  job: Pick<Job, 'datesChangedAt'>,
-): boolean {
-  return (
-    application.status === 'submitted' &&
-    !!job.datesChangedAt &&
-    new Date(job.datesChangedAt).getTime() > new Date(application.createdAt).getTime()
   );
 }
 

@@ -1,6 +1,6 @@
 'use client';
 
-import type { ContractDetail, MilestoneChange } from '@pocket/shared';
+import type { ContractDetail, ContractSummary, MilestoneChange } from '@pocket/shared';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { PencilIcon } from 'lucide-react';
 import { useState } from 'react';
@@ -19,9 +19,24 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { api, errorMessage } from '@/lib/api';
 import { date, todayIso, usdc } from '@/lib/format';
+import { useEditLink } from '@/lib/use-edit-link';
 
 /** Milestones whose details can still change: not delivered, paid or disputed. */
 const EDITABLE = ['pending', 'changes_requested'];
+
+/** Whether the startup can still change something of the contract. */
+export function canEditContract(
+  contract: Pick<ContractSummary, 'status'> & {
+    milestones: Pick<ContractSummary['milestones'][number], 'status'>[];
+  },
+): boolean {
+  return (
+    contract.status === 'awaiting_specialist' ||
+    contract.status === 'awaiting_funding' ||
+    (contract.status === 'active' &&
+      contract.milestones.some((milestone) => EDITABLE.includes(milestone.status)))
+  );
+}
 
 interface DetailsDraft {
   position: number;
@@ -39,7 +54,7 @@ interface DetailsDraft {
  */
 export function EditDetailsDialog({ contract }: { contract: ContractDetail }) {
   const queryClient = useQueryClient();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useEditLink();
   const editable = contract.milestones.filter((m) => EDITABLE.includes(m.status));
   const start = (): DetailsDraft[] =>
     editable.map((milestone) => ({
@@ -230,9 +245,12 @@ export function ChangesNotice({ contract }: { contract: ContractDetail }) {
             {money ? 'La empresa cambió tu contrato' : 'La empresa cambió detalles del contrato'}
           </DialogTitle>
           <DialogDescription>
-            {money
-              ? 'Lo cambió antes de depositar el pago. No tienes que aceptar nada; si ya no puedes hacerlo, puedes rechazar el contrato. Esto es lo que cambió:'
-              : 'Los montos y el pago protegido siguen igual. Esto es lo que cambió:'}
+            {!money
+              ? 'Los montos y el pago protegido siguen igual. Esto es lo que cambió:'
+              : contract.status === 'awaiting_funding'
+                ? 'Lo cambió antes de depositar el pago. No tienes que aceptar nada; si ya no puedes hacerlo, puedes rechazar el contrato. Esto es lo que cambió:'
+                : // Read after the deposit: it can no longer be turned down.
+                  'El pago ya está depositado y no tienes que aceptar nada. Si algo no te cuadra, escríbele a la empresa por el chat. Esto es lo que cambió:'}
           </DialogDescription>
         </DialogHeader>
         <ul className="space-y-3 text-sm">

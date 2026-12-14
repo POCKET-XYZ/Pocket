@@ -3,6 +3,7 @@ import {
   ForbiddenException,
   NotFoundException,
 } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import type { AuthUser } from '../../common/types/auth';
 import type { PrismaService } from '../../prisma/prisma.service';
 import { plainToInstance } from 'class-transformer';
@@ -106,7 +107,7 @@ describe('JobsService', () => {
     service = new JobsService(prisma as unknown as PrismaService);
   });
 
-  describe('KPIs', () => {
+  describe('what the form sends', () => {
     /** The errors the validation pipe would answer for this body. */
     async function problems(body: object): Promise<string[]> {
       const errors = await validate(plainToInstance(CreateJobDto, body), {
@@ -120,6 +121,21 @@ describe('JobsService', () => {
         ]);
       return flatten(errors);
     }
+
+    it('refuses a milestone under 1 USDC, which no contract could pay', async () => {
+      const [first, second] = dto.milestones;
+      const split = (amount: number) => ({
+        ...dto,
+        milestones: [
+          { ...first, amount: 500 - amount },
+          { ...second, amount },
+        ],
+      });
+      await expect(problems(split(0.5))).resolves.toEqual([
+        expect.stringContaining('amount'),
+      ]);
+      await expect(problems(split(1))).resolves.toEqual([]);
+    });
 
     it('takes a job with no KPIs', async () => {
       await expect(problems(dto)).resolves.toEqual([]);
@@ -552,12 +568,12 @@ describe('JobsService', () => {
         });
       });
 
-      it('refuses a posted job: specialists applied to what they read', async () => {
-        prisma.job.findUnique.mockResolvedValue({ ...draft, status: 'open' });
-        await expect(service.update(startup, 'job-1', dto)).rejects.toBeInstanceOf(
-          BadRequestException,
-        );
-        expect(prisma.job.updateMany).not.toHaveBeenCalled();
+      it('records no change on a draft, which nobody has read', async () => {
+        prisma.job.findUnique.mockResolvedValue(draft);
+        await service.update(startup, 'job-1', dto);
+        const { data } = prisma.job.updateMany.mock.calls[0][0];
+        expect(data).not.toHaveProperty('editedAt');
+        expect(data).not.toHaveProperty('datesChangedAt');
       });
 
       it('refuses a draft that was posted at the same moment', async () => {
@@ -581,6 +597,150 @@ describe('JobsService', () => {
         await expect(
           service.update(startup, 'job-1', { ...dto, deadline: '2020-01-01' }),
         ).rejects.toBeInstanceOf(BadRequestException);
+        expect(prisma.job.updateMany).not.toHaveBeenCalled();
+      });
+    });
+
+    describe('update of a posted job', () => {
+      const kpi = {
+        name: 'Views',
+        targetValue: 1000,
+        direction: 'more_is_better' as const,
+        unit: 'views',
+      };
+      /** What the form sends when nothing was touched. */
+      const same = { ...dto, revisionRounds: 2, channel: 'TikTok', kpis: [kpi] };
+      /** The same job as Prisma reads it. */
+      const posted = {
+        ...draft,
+        status: 'open',
+        title: dto.title,
+        description: dto.description,
+        category: dto.category,
+        deliverables: dto.deliverables,
+        budget: new Prisma.Decimal('500.0000000'),
+        deadline: new Date(dto.deadline),
+        revisionRounds: 2,
+        channel: 'TikTok',
+        contentLanguage: null,
+        startupProvides: null,
+        milestones: dto.milestones.map((milestone, position) => ({
+          ...milestone,
+          id: `milestone-${position}`,
+          jobId: 'job-1',
+          position,
+          amount: new Prisma.Decimal(milestone.amount),
+          dueDate: new Date(milestone.dueDate),
+        })),
+        kpis: [
+          {
+            ...kpi,
+            id: 'kpi-1',
+            jobId: 'job-1',
+            position: 0,
+            target: null,
+            targetValue: new Prisma.Decimal('1000.0000000'),
+          },
+        ],
+      };
+      const [first, second] = dto.milestones;
+      const sentData = (): unknown => prisma.job.updateMany.mock.calls[0][0].data;
+
+      beforeEach(() => prisma.job.findUnique.mockResolvedValue(posted));
+
+      it('replaces it while it takes applications, and records when', async () => {
+        await service.update(startup, 'job-1', {
+          ...same,
+          budget: 300,
+          milestones: [first],
+        });
+        expect(prisma.job.updateMany).toHaveBeenCalledWith({
+          where: { id: 'job-1', status: 'open' },
+          data: expect.objectContaining({ budget: 300, editedAt: expect.any(Date) }),
+        });
+        // The deadline is the same: only the plan changed.
+        expect(sentData()).not.toHaveProperty('datesChangedAt');
+        expect(prisma.jobMilestone.deleteMany).toHaveBeenCalledWith({
+          where: { jobId: 'job-1' },
+        });
+        expect(prisma.jobMilestone.createMany).toHaveBeenCalledWith({
+          data: [expect.objectContaining({ title: 'Lead list', position: 0 })],
+        });
+      });
+
+      it('changes nothing, and tells nobody, when the form sends the same job', async () => {
+        await service.update(startup, 'job-1', same);
+        expect(prisma.job.updateMany).not.toHaveBeenCalled();
+        expect(prisma.jobMilestone.deleteMany).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ['the title', { title: 'Another title for the job' }],
+        ['the description', { description: 'y'.repeat(60) }],
+        ['the category', { category: 'growth' as const }],
+        ['the deliverables', { deliverables: 'A list of 100 qualified leads' }],
+        ['the rounds of changes', { revisionRounds: 0 }],
+        ['the channel, left empty', { channel: undefined }],
+        ['the language', { contentLanguage: 'Español' }],
+        ['what the startup provides', { startupProvides: 'Logo and brand guide' }],
+        ['a milestone', { milestones: [{ ...first, title: 'Leads' }, second] }],
+        [
+          'how the budget is split',
+          {
+            milestones: [
+              { ...first, amount: 250 },
+              { ...second, amount: 250 },
+            ],
+          },
+        ],
+        ['the KPIs, all removed', { kpis: undefined }],
+        ['the target of a KPI', { kpis: [{ ...kpi, targetValue: 2000 }] }],
+      ])('records a change of %s', async (_what, change) => {
+        await service.update(startup, 'job-1', { ...same, ...change });
+        expect(sentData()).toHaveProperty('editedAt', expect.any(Date));
+        expect(sentData()).not.toHaveProperty('datesChangedAt');
+      });
+
+      it.each([
+        ['the deadline', { deadline: futureDate(40) }],
+        ['a milestone', { milestones: [{ ...first, dueDate: futureDate(12) }, second] }],
+      ])('records a new date for %s as a change of dates only', async (_what, change) => {
+        await service.update(startup, 'job-1', { ...same, ...change });
+        expect(sentData()).toHaveProperty('datesChangedAt', expect.any(Date));
+        expect(sentData()).not.toHaveProperty('editedAt');
+      });
+
+      it.each(['in_progress', 'completed', 'closed'])(
+        'refuses a job that is %s: the contract rules from then on',
+        async (status) => {
+          prisma.job.findUnique.mockResolvedValue({ ...posted, status });
+          await expect(
+            service.update(startup, 'job-1', { ...same, title: 'Another title' }),
+          ).rejects.toThrow('sigue recibiendo postulaciones');
+          expect(prisma.job.updateMany).not.toHaveBeenCalled();
+        },
+      );
+
+      it('refuses a job hired at the same moment, and leaves its plan alone', async () => {
+        prisma.job.updateMany.mockResolvedValue({ count: 0 });
+        await expect(
+          service.update(startup, 'job-1', { ...same, title: 'Another title' }),
+        ).rejects.toThrow('cambió mientras lo editabas');
+        expect(prisma.jobMilestone.deleteMany).not.toHaveBeenCalled();
+        expect(prisma.jobKpi.deleteMany).not.toHaveBeenCalled();
+      });
+
+      it("answers another startup's job as missing", async () => {
+        prisma.job.findUnique.mockResolvedValue({ ...posted, startupId: 'startup-2' });
+        await expect(service.update(startup, 'job-1', same)).rejects.toBeInstanceOf(
+          NotFoundException,
+        );
+      });
+
+      it('checks it like a new job: the plan has to add up', async () => {
+        await expect(
+          service.update(startup, 'job-1', { ...same, budget: 600 }),
+        ).rejects.toThrow('Los hitos suman 500 USDC');
         expect(prisma.job.updateMany).not.toHaveBeenCalled();
       });
     });
