@@ -107,7 +107,7 @@ describe('JobsService', () => {
     service = new JobsService(prisma as unknown as PrismaService);
   });
 
-  describe('KPIs', () => {
+  describe('what the form sends', () => {
     /** The errors the validation pipe would answer for this body. */
     async function problems(body: object): Promise<string[]> {
       const errors = await validate(plainToInstance(CreateJobDto, body), {
@@ -121,6 +121,21 @@ describe('JobsService', () => {
         ]);
       return flatten(errors);
     }
+
+    it('refuses a milestone under 1 USDC, which no contract could pay', async () => {
+      const [first, second] = dto.milestones;
+      const split = (amount: number) => ({
+        ...dto,
+        milestones: [
+          { ...first, amount: 500 - amount },
+          { ...second, amount },
+        ],
+      });
+      await expect(problems(split(0.5))).resolves.toEqual([
+        expect.stringContaining('amount'),
+      ]);
+      await expect(problems(split(1))).resolves.toEqual([]);
+    });
 
     it('takes a job with no KPIs', async () => {
       await expect(problems(dto)).resolves.toEqual([]);

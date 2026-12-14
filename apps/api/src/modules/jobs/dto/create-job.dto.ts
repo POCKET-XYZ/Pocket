@@ -39,10 +39,11 @@ export class JobMilestoneDto {
   @Length(10, 2000)
   acceptanceCriteria: string;
 
+  // At least 1, like a contract's: with less, nobody could be hired for the job.
   @ApiProperty({ description: 'Part of the budget this milestone pays', example: 150 })
   @Type(() => Number)
   @IsNumber({ maxDecimalPlaces: 7 })
-  @Min(0.0000001)
+  @Min(1)
   @Max(1_000_000)
   amount: number;
 

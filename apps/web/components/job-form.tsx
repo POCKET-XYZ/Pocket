@@ -515,8 +515,9 @@ export function JobForm({ job }: { job?: JobListing }) {
                   Plan de pagos
                 </h2>
                 <p className="text-sm text-muted-foreground">
-                  Divide el presupuesto en hasta {MAX_MILESTONES} entregas. Cada una se
-                  paga cuando la apruebas, así el experto sabe qué libera cada pago.
+                  Divide el presupuesto en hasta {MAX_MILESTONES} entregas, de 1 USDC o
+                  más. Cada una se paga cuando la apruebas, así el experto sabe qué libera
+                  cada pago.
                 </p>
               </div>
 
@@ -579,7 +580,7 @@ export function JobForm({ job }: { job?: JobListing }) {
                       placeholder="Monto (USDC)"
                       aria-label={`Monto del hito ${index + 1}`}
                       required
-                      min={0.0000001}
+                      min={1}
                       step="any"
                       value={milestone.amount}
                       onChange={(event) => update(index, { amount: event.target.value })}

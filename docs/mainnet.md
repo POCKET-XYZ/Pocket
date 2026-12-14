@@ -60,7 +60,7 @@ The mainnet values were read from the network: the deployer and code from a depl
    ```
 
    It checks the platform account, the escrow code, the arguments the policies expect, and a deploy Trustless Work builds right now, without signing anything. Every line must say `ok`.
-7. **A real hire with small amounts.** Two test accounts signed in through Pollar, a 1 USDC job in two milestones: release the first, dispute the second and split it. Check on [stellar.expert](https://stellar.expert/explorer/public) that each party received its share net of fees and that the platform account received the 1%.
+7. **A real hire with small amounts.** Two test accounts signed in through Pollar, a 2 USDC job in two milestones: release the first, dispute the second and split it. Check on [stellar.expert](https://stellar.expert/explorer/public) that each party received its share net of fees and that the platform account received the 1%.
 
 ## Going live on the domain
 

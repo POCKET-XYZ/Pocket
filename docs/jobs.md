@@ -14,6 +14,7 @@ Only approved accounts take part, and both sides need a filled-in profile first:
 | `deliverables` | Yes      | What the startup expects to receive, 10 to 2000 characters. |
 | `budget`       | Yes      | In USDC, up to 7 decimals.                                  |
 | `deadline`     | Yes      | Calendar date as `YYYY-MM-DD`. Today or later, in UTC.      |
+| `milestones`   | Yes      | 1 to 5, of 1 USDC or more each. They add up to the budget.  |
 
 A job goes through these states:
 
