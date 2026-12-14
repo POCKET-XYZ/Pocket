@@ -2,6 +2,7 @@
 
 import {
   isAccountActive,
+  type ContractSummary,
   type JobListing,
   type MyApplication,
   type User,
@@ -22,6 +23,7 @@ import { useAuth } from '@/components/auth-provider';
 import { FeeBreakdown } from '@/components/contract/fee-breakdown';
 import { Avatar } from '@/components/avatar';
 import { KpiList } from '@/components/contract/kpi-report';
+import { canEditContract } from '@/components/contract/milestone-changes';
 import {
   ReportTemplateButton,
   ReportTemplateManager,
@@ -54,6 +56,7 @@ import {
 } from '@/components/share-job';
 import { changedSince } from '@/lib/job-changes';
 import { shareTarget } from '@/lib/job-share';
+import { editContractPath } from '@/lib/use-edit-link';
 
 export default function JobPage() {
   const { id } = useParams<{ id: string }>();
@@ -643,6 +646,44 @@ function DraftCard({ job, verified }: { job: JobListing; verified: boolean }) {
   );
 }
 
+/**
+ * With someone hired the job no longer changes: its contract does. Leads there
+ * with the edit dialog open, or to the contract when nothing is left to edit.
+ */
+function HiredCardPart({ jobId }: { jobId: string }) {
+  const contracts = useQuery({
+    queryKey: ['contracts', 'mine'],
+    queryFn: () => api<ContractSummary[]>('/contracts/mine'),
+  });
+  const contract = contracts.data?.find(
+    (each) => each.job.id === jobId && each.status !== 'cancelled',
+  );
+  if (contracts.isLoading) return null;
+  const editable = contract !== undefined && canEditContract(contract);
+
+  return (
+    <div className="space-y-2 border-t border-border pt-3">
+      <p className="text-sm text-muted-foreground">
+        {contract && !editable
+          ? 'Ya contrataste a alguien y no queda nada por editar.'
+          : 'Ya contrataste a alguien: lo que quieras cambiar se edita en el contrato.'}
+      </p>
+      <Button asChild variant="outline" className="w-full">
+        {!contract ? (
+          <Link href="/contracts">Mis contratos</Link>
+        ) : editable ? (
+          <Link href={editContractPath(contract.id)}>
+            <PencilIcon aria-hidden />
+            Editar contrato
+          </Link>
+        ) : (
+          <Link href={`/contracts/${contract.id}`}>Ver contrato</Link>
+        )}
+      </Button>
+    </div>
+  );
+}
+
 function OwnerCard({ job }: { job: JobListing }) {
   const queryClient = useQueryClient();
   const confirm = useConfirm();
@@ -690,14 +731,7 @@ function OwnerCard({ job }: { job: JobListing }) {
           </div>
         ) : null}
         {job.status === 'in_progress' ? (
-          <p className="border-t border-border pt-3 text-sm text-muted-foreground">
-            Ya contrataste a alguien, así que este trabajo no se edita. Los cambios se
-            hacen en{' '}
-            <Link href="/contracts" className="font-medium text-navy underline">
-              el contrato
-            </Link>
-            .
-          </p>
+          <HiredCardPart jobId={job.id} />
         ) : null}
         {job.status === 'open' ? (
           <div className="space-y-2 border-t border-border pt-3">
