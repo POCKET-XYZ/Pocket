@@ -8,7 +8,7 @@ import {
   scValToNative,
   StrKey,
   TransactionBuilder,
-  type xdr,
+  xdr,
 } from '@stellar/stellar-sdk';
 import { StellarService } from './stellar.service';
 
@@ -28,6 +28,9 @@ export interface ChainEscrow {
   platformFee: bigint;
   milestones: ChainMilestone[];
 }
+
+/** How long the network closes a ledger in, near enough to count days. */
+const LEDGER_SECONDS = 5;
 
 export type ChainTxStatus = 'SUCCESS' | 'FAILED' | 'NOT_FOUND';
 
@@ -107,10 +110,34 @@ export class SorobanReader {
     const instance = field<xdr.ScContractInstance>(field(data, 'val'), 'instance');
     const executable = field<xdr.ContractExecutable>(instance, 'executable');
     // A Hash wrapper in some codec builds, raw bytes in others.
-    const hash = field<{ value?: Uint8Array } | Uint8Array | undefined>(executable, 'wasmHash');
+    const hash = field<{ value?: Uint8Array } | Uint8Array | undefined>(
+      executable,
+      'wasmHash',
+    );
     if (!hash) return null;
     const bytes = hash instanceof Uint8Array ? hash : hash.value;
     return bytes ? Buffer.from(bytes).toString('hex') : null;
+  }
+
+  /**
+   * Days of rent left before the network archives what every new escrow needs:
+   * the deployer contract and the escrow code. The lowest of the two, 0 when
+   * either is archived already.
+   */
+  async escrowRentDaysLeft(deployerId: string, escrowWasmHash: string): Promise<number> {
+    const keys = [
+      new Contract(deployerId).getFootprint(),
+      xdr.LedgerKey.contractCode(
+        new xdr.LedgerKeyContractCode({ hash: Buffer.from(escrowWasmHash, 'hex') }),
+      ),
+    ];
+    const { entries, latestLedger } = await this.server.getLedgerEntries(...keys);
+    // The node leaves out an entry that was archived and evicted.
+    if (entries.length < keys.length) return 0;
+    const ledgers = Math.min(
+      ...entries.map((entry) => (entry.liveUntilLedgerSeq ?? 0) - latestLedger),
+    );
+    return Math.max(0, Math.floor((ledgers * LEDGER_SECONDS) / 86_400));
   }
 
   /** Whether a transaction made it into a ledger, and how it ended. */
@@ -150,7 +177,9 @@ export class SorobanReader {
       .build();
     const simulation = await this.server.simulateTransaction(tx);
     if (rpc.Api.isSimulationError(simulation)) {
-      if (/MissingValue|non-existent contract|contract not found/i.test(simulation.error)) {
+      if (
+        /MissingValue|non-existent contract|contract not found/i.test(simulation.error)
+      ) {
         return undefined;
       }
       throw new Error(`Could not read ${fn} of ${contractId}: ${simulation.error}`);

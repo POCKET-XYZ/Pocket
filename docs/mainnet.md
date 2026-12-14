@@ -82,3 +82,5 @@ Pollar gives each person a new wallet on mainnet, so testnet accounts cannot fol
 ## If a deploy costs too much
 
 Contracts on Stellar pay rent to stay live. When nobody pays it, the network archives them, and the next transaction that uses one pays to restore it. If Trustless Work's escrow code or deployer is archived, every deploy asks for that restore, about 33 XLM. The platform key refuses any step over 2 XLM, so the hire waits, the user is told the step is paused, and `platform_refused` fires with the fee. The preflight shows the same thing. Ask Trustless Work to restore and extend their escrow code and deployer. Pocket does not pay it.
+
+On December 14, 2026 both were paid until about April 10, 2027. The monitor checks once a day and `escrow_code_rent_low` fires from 30 days before, so there is time to ask Trustless Work for an extension.

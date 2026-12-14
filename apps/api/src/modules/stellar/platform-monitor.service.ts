@@ -8,6 +8,7 @@ import { ConfigService } from '@nestjs/config';
 import { Horizon } from '@stellar/stellar-sdk';
 import { securityEvent } from '../../common/security/security-log';
 import { PrismaService } from '../../prisma/prisma.service';
+import { SorobanReader } from './soroban-reader.service';
 import { StellarService } from './stellar.service';
 
 /** How often Horizon is asked for new operations of the platform account. */
@@ -16,6 +17,11 @@ const POLL_MS = 30_000;
 const BALANCE_EVERY = 20;
 /** A low balance is reported again after this long, not on every check. */
 const REALERT_MS = 6 * 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+/** Days of rent left on Trustless Work's code when the alerts start. */
+const RENT_ALERT_DAYS = 30;
+/** From here on the rent alert repeats every day instead of every week. */
+const RENT_URGENT_DAYS = 7;
 /** XLM the funding wallet spends per new account: 1 given and 1 locked as reserve. */
 const XLM_PER_NEW_WALLET = 2;
 /** What the network locks per entry of an account: Stellar's base reserve. */
@@ -26,7 +32,8 @@ const PAGE = 200;
  * Watches the platform account on chain. Every transaction it sends goes
  * through Pocket and is recorded in chain_operations first, so one that is not
  * there was signed somewhere else: the key leaked. That is an alert, at once.
- * It also warns before the account runs out of XLM for fees.
+ * It also warns before the account runs out of XLM for fees, and before the
+ * rent of Trustless Work's escrow code runs out.
  */
 @Injectable()
 export class PlatformMonitorService implements OnApplicationBootstrap, OnModuleDestroy {
@@ -39,19 +46,35 @@ export class PlatformMonitorService implements OnApplicationBootstrap, OnModuleD
   private lastLowBalanceAlert = 0;
   private lastTrustlineAlert = 0;
   private lastFundingAlert = 0;
+  private lastRentCheck = 0;
+  private lastRentAlert = 0;
   private readonly funding: { address: string; minXlm: number } | null;
+  /** What every escrow is deployed from. Null where its rent is not watched. */
+  private readonly escrowCode: { deployer: string; wasmHash: string } | null;
 
   constructor(
     config: ConfigService,
     private readonly prisma: PrismaService,
     private readonly stellar: StellarService,
+    private readonly chain: SorobanReader,
   ) {
     this.horizon = new Horizon.Server(config.getOrThrow<string>('stellar.horizonUrl'));
     this.minXlm = config.get<number>('stellar.platformMinXlm') ?? 20;
     const fundingAddress = config.get<string>('pollar.fundingAddress');
     this.funding = fundingAddress
-      ? { address: fundingAddress, minXlm: config.get<number>('pollar.fundingMinXlm') ?? 10 }
+      ? {
+          address: fundingAddress,
+          minXlm: config.get<number>('pollar.fundingMinXlm') ?? 10,
+        }
       : null;
+    // Only on mainnet: testnet's rent lasts days, so it would never stop alerting.
+    this.escrowCode =
+      config.get<string>('stellar.network') === 'mainnet'
+        ? {
+            deployer: config.getOrThrow<string>('trustlessWork.deployerContractId'),
+            wasmHash: config.getOrThrow<string>('trustlessWork.escrowWasmHash'),
+          }
+        : null;
   }
 
   onApplicationBootstrap(): void {
@@ -71,6 +94,7 @@ export class PlatformMonitorService implements OnApplicationBootstrap, OnModuleD
       if (this.polls++ % BALANCE_EVERY === 0) {
         await this.checkBalance();
         await this.checkFundingWallet();
+        if (Date.now() - this.lastRentCheck > DAY_MS) await this.checkEscrowCodeRent();
       }
     } catch (error) {
       this.logger.warn(`Could not check the platform account: ${String(error)}`);
@@ -190,6 +214,38 @@ export class PlatformMonitorService implements OnApplicationBootstrap, OnModuleD
       );
     }
     return xlm;
+  }
+
+  /**
+   * Alerts when the rent of Trustless Work's escrow code is running out. Once
+   * it does, the network archives the code and the next deploy has to pay its
+   * restore (about 33 XLM in October 2026), which the platform refuses: nobody
+   * can be hired until Trustless Work restores it. Weekly from 30 days before,
+   * daily in the last week. Returns the days left, or null when not watched.
+   */
+  async checkEscrowCodeRent(): Promise<number | null> {
+    if (!this.escrowCode) return null;
+    const { deployer, wasmHash } = this.escrowCode;
+    const daysLeft = await this.chain.escrowRentDaysLeft(deployer, wasmHash);
+    // Only a check that worked counts: a node that fails is asked again soon.
+    this.lastRentCheck = Date.now();
+    const every = daysLeft <= RENT_URGENT_DAYS ? DAY_MS : 7 * DAY_MS;
+    if (daysLeft <= RENT_ALERT_DAYS && Date.now() - this.lastRentAlert >= every) {
+      this.lastRentAlert = Date.now();
+      securityEvent(
+        'escrow_code_rent_low',
+        {
+          daysLeft,
+          until: new Date(Date.now() + daysLeft * DAY_MS).toISOString().slice(0, 10),
+          deployer,
+          wasmHash,
+          action:
+            'Ask Trustless Work to extend the rent of their escrow code and deployer',
+        },
+        'alert',
+      );
+    }
+    return daysLeft;
   }
 }
 
